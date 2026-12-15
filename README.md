@@ -2,8 +2,6 @@
 
 [![downloads](https://img.shields.io/github/downloads/graypfroot/eff1gy-bytte/total?label=downloads)](https://github.com/graypfroot/eff1gy-bytte/releases) [![latest downloads](https://img.shields.io/github/downloads/graypfroot/eff1gy-bytte/latest/total?label=latest%20release%20downloads)](https://github.com/graypfroot/eff1gy-bytte/releases/latest) [![release](https://img.shields.io/github/v/release/graypfroot/eff1gy-bytte?label=version)](https://github.com/graypfroot/eff1gy-bytte/releases/latest) [![release date](https://img.shields.io/github/release-date/graypfroot/eff1gy-bytte?label=released)](https://github.com/graypfroot/eff1gy-bytte/releases/latest) [![stars](https://img.shields.io/github/stars/graypfroot/eff1gy-bytte?style=flat)](https://github.com/graypfroot/eff1gy-bytte/stargazers) [![forks](https://img.shields.io/github/forks/graypfroot/eff1gy-bytte?style=flat)](https://github.com/graypfroot/eff1gy-bytte/forks) [![watchers](https://img.shields.io/github/watchers/graypfroot/eff1gy-bytte?style=flat)](https://github.com/graypfroot/eff1gy-bytte/watchers) [![issues](https://img.shields.io/github/issues/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte/issues) [![closed issues](https://img.shields.io/github/issues-closed/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte/issues?q=is%3Aclosed) [![last commit](https://img.shields.io/github/last-commit/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte/commits/main) [![commits](https://img.shields.io/github/commit-activity/m/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte/commits/main) [![license](https://img.shields.io/github/license/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte/blob/main/LICENSE) [![language](https://img.shields.io/github/languages/top/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte) [![repo size](https://img.shields.io/github/repo-size/graypfroot/eff1gy-bytte)](https://github.com/graypfroot/eff1gy-bytte)
 
-<img src="assets/logo.png" width="160" alt="bytte's guy with the briefcase">
-
 *the trade.* (bytte is norwegian for trade)
 
 this is for everyone who can't just hand a link cable to a friend anymore. emulators don't trade with each other, the old online trading is gone, and that leaves kadabra stuck as kadabra and half the dex locked behind the other version. bytte trades between any two saves, or between a save and your arca bank, and the games treat it like a real trade.
@@ -74,6 +72,6 @@ the save code comes straight from eff1gy (it's a submodule), so all three read s
 
 ## credits
 
-the guy with the briefcase is from bob's burgers, © fox. fan project, nothing here is for sale.
+the guy with the briefcase on bytte's icon is from bob's burgers, © fox. fan project, nothing here is for sale.
 
 gpl-3.0, same as eff1gy.
