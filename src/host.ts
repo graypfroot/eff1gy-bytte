@@ -1,0 +1,100 @@
+import type { LinkTarget } from "../eff1gy/src/components/ConsoleSaves";
+import { desktop } from "../eff1gy/src/desktop";
+
+export interface Opened {
+  path: string;
+  name: string;
+  data: Uint8Array;
+  link?: LinkTarget;
+}
+
+// what both halves of a trade are about to become, so a crash in the middle can be finished or undone
+export interface JournalSide {
+  name: string;
+  path?: string;
+  before: string;
+  after: string;
+  beforeHash: string;
+  afterHash: string;
+}
+export interface Journal {
+  a: JournalSide;
+  b: JournalSide | { kind: "cloud"; number: string; etag: string | null; bank: string };
+}
+export type Recovered =
+  | null
+  | { kind: "files"; result: "done" | "nothing" | "finished" | "stuck"; name?: string; names?: string[] }
+  | { kind: "cloud"; a: "before" | "after" | "changed" | "unknown"; entry: Journal };
+
+interface Bridge {
+  openSave(): Promise<Opened | null>;
+  writeSave(file: string, data: Uint8Array): Promise<boolean>;
+  setDirty(on: boolean): void;
+  tradeBegin(entry: Journal): Promise<boolean>;
+  tradeEnd(): Promise<boolean>;
+  tradeRecover(): Promise<Recovered>;
+  tradeUndo(): Promise<boolean>;
+  getCloud(): Promise<string | null>;
+  setCloud(number: string | null): Promise<boolean>;
+  onUpdate(fn: (info: { version: string; mac?: boolean }) => void): void;
+  installUpdate(): Promise<void>;
+}
+
+const bridge = (window as unknown as { bytte?: Bridge }).bytte;
+const CLOUD_KEY = "eff1gy-bytte-cloud";
+
+const pick = () =>
+  new Promise<Opened | null>((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.onchange = async () => {
+      const f = input.files?.[0];
+      resolve(f ? { path: "", name: f.name, data: new Uint8Array(await f.arrayBuffer()) } : null);
+    };
+    input.click();
+  });
+
+const download = (name: string, data: Uint8Array) => {
+  const url = URL.createObjectURL(new Blob([data as BlobPart]));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const b64 = (data: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+export const hashBytes = async (data: Uint8Array) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>)), (x) => x.toString(16).padStart(2, "0")).join("");
+
+export async function journalSide(file: Opened, before: Uint8Array, after: Uint8Array): Promise<JournalSide> {
+  return { name: file.name, ...(file.path ? { path: file.path } : {}), before: b64(before), after: b64(after), beforeHash: await hashBytes(before), afterHash: await hashBytes(after) };
+}
+
+// the browser build is only for trying the window out, it downloads instead of writing
+export const host = {
+  desktop: !!bridge,
+  openSave: () => (bridge ? bridge.openSave() : pick()),
+  consoles: !!desktop?.linkGet,
+  readFound: (path: string) => desktop!.read(path) as Promise<Opened>,
+  linkGet: (t: LinkTarget) => desktop!.linkGet!(t.host, t.port, t.id, t.media, t.code),
+  linkPut: (t: LinkTarget, data: Uint8Array) => desktop!.linkPut!(t.host, t.port, t.id, t.media, data, t.code),
+  writeSave: (file: Opened, data: Uint8Array) => (bridge && file.path ? bridge.writeSave(file.path, data) : Promise.resolve((download(file.name, data), true))),
+  setDirty: (on: boolean) => {
+    if (bridge) bridge.setDirty(on);
+    else window.onbeforeunload = on ? (e) => e.preventDefault() : null;
+  },
+  tradeBegin: (entry: Journal) => (bridge ? bridge.tradeBegin(entry) : Promise.resolve(true)),
+  tradeEnd: () => (bridge ? bridge.tradeEnd() : Promise.resolve(true)),
+  tradeRecover: (): Promise<Recovered> => (bridge ? bridge.tradeRecover() : Promise.resolve(null)),
+  tradeUndo: () => (bridge ? bridge.tradeUndo() : Promise.resolve(false)),
+  getCloud: async (): Promise<string | null> => (bridge ? bridge.getCloud() : localStorage.getItem(CLOUD_KEY)),
+  setCloud: (number: string | null) => (bridge ? bridge.setCloud(number) : Promise.resolve((number ? localStorage.setItem(CLOUD_KEY, number) : localStorage.removeItem(CLOUD_KEY), true))),
+  onUpdate: (fn: (info: { version: string; mac?: boolean }) => void) => bridge?.onUpdate(fn),
+  installUpdate: () => bridge?.installUpdate(),
+};
