@@ -19,7 +19,7 @@ export interface JournalSide {
 }
 export interface Journal {
   a: JournalSide;
-  b: JournalSide | { kind: "cloud"; number: string; etag: string | null; bank: string; gave: string; took: string } | { kind: "friend"; code: string; seat: string; done?: boolean };
+  b: JournalSide | { kind: "cloud"; number: string; etag: string | null; bank: string; gave: string; took: string; receipt?: string } | { kind: "friend"; code: string; seat: string; done?: boolean };
 }
 export type Recovered =
   | null

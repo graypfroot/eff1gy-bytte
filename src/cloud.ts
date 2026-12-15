@@ -65,10 +65,16 @@ export function cloud(keys: Keys, base = CLOUD) {
       if (res.status === 404) return null;
       return { data: new Uint8Array(await res.arrayBuffer()), etag: res.headers.get("etag") ?? "" };
     },
-    async put(name: string, data: Uint8Array, etag: string | null): Promise<string> {
-      const headers: Record<string, string> = { "content-type": "application/json", ...(etag ? { "if-match": etag } : { "if-none-match": "*" }) };
+    async put(name: string, data: Uint8Array, etag: string | null, receipt?: string): Promise<string> {
+      const headers: Record<string, string> = { "content-type": "application/json", ...(etag ? { "if-match": etag } : { "if-none-match": "*" }), ...(receipt ? { "x-arca-receipt": receipt } : {}) };
       const res = await call(`/v1/blobs/${name}`, { method: "PUT", body: data as BodyInit, headers });
       return ((await res.json()) as { etag: string }).etag;
+    },
+    // true or false once the server says, null from a server too old to keep receipts
+    async landed(receipt: string): Promise<boolean | null> {
+      const res = await call(`/v1/receipts/${receipt}`);
+      if (res.status === 404) return null;
+      return ((await res.json()) as { landed: boolean }).landed === true;
     },
     async list(): Promise<{ name: string; size: number; at: string; etag: string }[]> {
       return ((await (await call("/v1/blobs")).json()) as { blobs: { name: string; size: number; at: string; etag: string }[] }).blobs;

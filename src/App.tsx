@@ -52,7 +52,8 @@ async function writeOne(file: Opened, bytes: Uint8Array) {
 
 const writes: Writes = { begin: (j) => host.tradeBegin(j), end: () => host.tradeEnd(), write: (file, bytes) => writeSide(file, bytes) };
 const cloudIO = (keys: Keys): CloudIO => ({
-  put: (text, etag) => cloud(keys).put("bank", new TextEncoder().encode(text), etag),
+  put: (text, etag, receipt) => cloud(keys).put("bank", new TextEncoder().encode(text), etag, receipt),
+  landed: (receipt) => cloud(keys).landed(receipt),
   get: async () => {
     const got = await cloud(keys).get("bank");
     return got ? { text: new TextDecoder().decode(got.data), etag: got.etag } : null;
@@ -362,7 +363,7 @@ export function App() {
       return { clear: true, touched: done };
     }
     const cb = j.b as Extract<typeof j.b, { kind: "cloud" }>;
-    const how = await recoverCloud(r.a, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took }, cloudIO(await keysFor(cb.number)), () => host.tradeUndo(), () => host.tradeEnd());
+    const how = await recoverCloud(r.a, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took, receipt: cb.receipt }, cloudIO(await keysFor(cb.number)), () => host.tradeUndo(), () => host.tradeEnd());
     if (how === "undone") say(`A trade with your Arca bank got cut off and couldn't finish, so ${j.a.name} was put back how it was.`);
     if (how === "later") say("A trade with your Arca bank got cut off and the cloud can't be reached right now. Bytte tries again in a bit.", true);
     if (how === "stuck") {
@@ -658,7 +659,8 @@ export function App() {
       if (err) return say(err, true);
       const afterA = wa.export();
       const text = writeBank(p.bank);
-      const marks = { gave: p.bank.boxes[pickBank.box].slots[pickBank.slot]!.id, took: bank.bank.boxes[pickBank.box].slots[pickBank.slot]!.id };
+      const receipt = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, "0")).join("");
+      const marks = { gave: p.bank.boxes[pickBank.box].slots[pickBank.slot]!.id, took: bank.bank.boxes[pickBank.box].slots[pickBank.slot]!.id, receipt };
       let etag = bank.etag;
       let now = p.bank;
       const result = (async () => {

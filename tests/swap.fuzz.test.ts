@@ -16,7 +16,8 @@ const { stateOf, recoverFiles } = createRequire(import.meta.url)("../electron/jo
 // that's gone stale on screen, and the app dying at random. every pokemon has its own nickname and has to exist exactly
 // once across both saves, the bank and whatever other pcs took out, as a restart would find them. the one case bytte
 // can't decide (the upload's answer got lost and both pokemon left the bank) gets set aside for a person, and then every
-// pokemon still has to be somewhere, counting the save copies bytte keeps next to its backups
+// pokemon still has to be somewhere, counting the save copies bytte keeps next to its backups. most runs get a server
+// that keeps trade receipts, and there nothing may ever be set aside
 
 function rng(seed: number) {
   return () => {
@@ -43,9 +44,11 @@ interface World {
   view: { text: string; etag: string } | null;
   elsewhere: Set<string>;
   over: boolean;
+  receipts: Set<string> | null;
 }
 
 let setAside = 0;
+let withReceipts = 0;
 
 const PATHS = { a: "C:/saves/emerald.sav", b: "C:/saves/firered.sav" };
 const tokensIn = (s: SaveFile) => [...s.all()].map(([m]) => m.nickname);
@@ -127,12 +130,13 @@ async function otherPc(w: World, r: () => number) {
 function cloudFor(w: World, r: () => number, steady = false): CloudIO {
   const life = w.life;
   return {
-    put: async (text, etag) => {
+    put: async (text, etag, receipt) => {
       await Promise.resolve();
       if (!steady && life !== w.life) throw new Error("this app is gone");
       if (!steady && r() < w.fail) throw new Error("Couldn't reach the Arca cloud");
       if (etag !== w.cloud.etag) throw new Conflict(w.cloud.etag);
       w.cloud = { text, etag: `e${++w.cloud.n}`, n: w.cloud.n };
+      if (receipt && w.receipts) w.receipts.add(receipt);
       if (!steady && r() < w.fail) {
         if (r() < 0.5) await otherPc(w, r);
         throw new Error("Couldn't reach the Arca cloud");
@@ -143,6 +147,11 @@ function cloudFor(w: World, r: () => number, steady = false): CloudIO {
       await Promise.resolve();
       if (!steady && r() < w.fail) throw new Error("Couldn't reach the Arca cloud");
       return { text: w.cloud.text, etag: w.cloud.etag };
+    },
+    landed: async (receipt) => {
+      await Promise.resolve();
+      if (!steady && r() < w.fail) throw new Error("Couldn't reach the Arca cloud");
+      return w.receipts ? w.receipts.has(receipt) : null;
     },
   };
 }
@@ -171,7 +180,7 @@ async function recover(w: World, cloud: CloudIO) {
       w.journal = null;
       return true;
     };
-    return recoverCloud(state, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took }, cloud, undo, async () => (w.journal = null));
+    return recoverCloud(state, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took, receipt: cb.receipt }, cloud, undo, async () => (w.journal = null));
   }
   const res = recoverFiles(j, disk(w));
   if (res.result !== "stuck") w.journal = null;
@@ -187,6 +196,7 @@ async function everything(w: World) {
 async function setAsideOk(w: World, j: Journal) {
   const cb = j.b as Extract<typeof j.b, { kind: "cloud" }>;
   if (!("kind" in j.b) || outcome(w.cloud.text, cb) !== "unclear") throw new Error(`a restart got stuck on a trade it could have sorted out\n${w.log.slice(-20).join("\n")}`);
+  if (w.receipts && cb.receipt) throw new Error(`a trade got set aside even though the server keeps receipts\n${w.log.slice(-20).join("\n")}`);
   const found = new Set(await everything(w));
   const kept = new Set([...tokensIn(await openSave(Buffer.from(j.a.before, "base64"), "a.sav")), ...tokensIn(await openSave(Buffer.from(j.a.after, "base64"), "a.sav"))]);
   const lost = [...w.tokens].filter((t) => !found.has(t) && !kept.has(t));
@@ -194,7 +204,7 @@ async function setAsideOk(w: World, j: Journal) {
 }
 
 async function check(w: World) {
-  const copy: World = { ...w, disk: { ...w.disk }, cloud: { ...w.cloud }, elsewhere: new Set(w.elsewhere), journal: w.journal ? JSON.parse(JSON.stringify(w.journal)) : null };
+  const copy: World = { ...w, disk: { ...w.disk }, cloud: { ...w.cloud }, elsewhere: new Set(w.elsewhere), receipts: w.receipts && new Set(w.receipts), journal: w.journal ? JSON.parse(JSON.stringify(w.journal)) : null };
   const how = await recover(copy, cloudFor(copy, () => 1, true));
   if (how === "stuck") return setAsideOk(copy, copy.journal!);
   const found = await everything(copy);
@@ -280,7 +290,8 @@ async function step(w: World, r: () => number) {
     if (!p.ok || commitBank(sa, la, p)) return;
     const after = sa.export();
     const text = writeBank(p.bank);
-    const marks = { gave: p.bank.boxes[at.box].slots[at.slot]!.id, took: bank.boxes[at.box].slots[at.slot]!.id };
+    const receipt = Array.from({ length: 24 }, () => "0123456789abcdef"[Math.floor(r() * 16)]).join("");
+    const marks = { gave: p.bank.boxes[at.box].slots[at.slot]!.id, took: bank.boxes[at.box].slots[at.slot]!.id, receipt };
     w.log.push(`cloud trade ${p.bank.boxes[at.box].slots[at.slot]?.portable.nickname} <> ${p.intoSave.mon.nickname}`);
     if (r() < 0.2) await otherPc(w, r);
     const going = swapCloud(writesFor(w, r), cloudFor(w, r), { file: fa, side: sideOf(fa, fa.data, after), before: fa.data, after }, { number: "x", etag, text, ...marks });
@@ -302,7 +313,8 @@ async function step(w: World, r: () => number) {
 
 async function run(seed: number, steps: number) {
   const r = rng(seed);
-  const w: World = { disk: {}, seen: {}, journal: null, cloud: { text: "", etag: "e0", n: 0 }, life: 0, fail: 0.15, tokens: new Set(), made: 0, log: [], view: null, elsewhere: new Set(), over: false };
+  const w: World = { disk: {}, seen: {}, journal: null, cloud: { text: "", etag: "e0", n: 0 }, life: 0, fail: 0.15, tokens: new Set(), made: 0, log: [], view: null, elsewhere: new Set(), over: false, receipts: null };
+  w.receipts = r() < 0.7 ? new Set() : null;
   for (const [which, kind] of [["a", "e"], ["b", "frlg"]] as const) {
     const s = await openSave(BUILDERS[kind](), "x.sav");
     for (let i = 0; i < 12; i++) {
@@ -322,6 +334,7 @@ async function run(seed: number, steps: number) {
   }
   w.cloud.text = writeBank(bank);
   await check(w);
+  if (w.receipts) withReceipts++;
   for (let i = 0; i < steps && !w.over; i++) {
     await step(w, r);
     if (!w.over) await check(w);
@@ -333,5 +346,5 @@ const BASE = Number(process.env.FUZZ_SEED ?? 0);
 
 describe("trades never lose or double a pokemon", () => {
   it.each(Array.from({ length: 25 * SIZE }, (_, i) => i + 1 + BASE))("run %i", (seed) => run(seed, 60), 300000);
-  afterAll(() => process.stderr.write(`set aside for a person: ${setAside} of ${25 * SIZE} runs\n`));
+  afterAll(() => process.stderr.write(`receipts on in ${withReceipts} of ${25 * SIZE} runs, set aside for a person: ${setAside}\n`));
 });

@@ -42,6 +42,8 @@ windows and linux update themselves, bytte shows a restart button when a new one
 
 type your [arca](https://github.com/graypfroot/eff1gy-arca) number and your bank becomes the other side of the trade. the bank's pokemon lands in your game like any trade, yours goes into the bank, and arca on your pc picks up the change from the cloud. if the bank changed somewhere else in the meantime, the trade gets undone instead of overwriting it.
 
+every trade with the bank sends a receipt along, a random id the server writes down in the same step it saves the bank. if the connection drops right when the bank goes up, bytte asks the server about the receipt instead of guessing, so it knows for sure whether to keep the trade or put your save back, even if your other pc moved those pokemon around in the meantime. on an older server without receipts, a trade bytte can't be sure about gets set aside with both versions of your save, and it tells you to check.
+
 ## trading with a friend
 
 open your save, then hit trade with a friend on the empty side. one of you starts a trade and gets a code, the other types it in. you each pick a pokemon and see exactly what the other one's putting up (level, trainer, moves, item, ball) before anything happens.

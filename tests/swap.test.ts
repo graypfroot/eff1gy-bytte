@@ -87,3 +87,47 @@ describe("cloud trades with another pc in the mix", () => {
     expect(c.w.ended).toBe(true);
   });
 });
+
+describe("trade receipts", () => {
+  const receipt = "0123456789abcdef01234567";
+
+  it("knows the trade landed from the receipt even after another pc took the pokemon out again", async () => {
+    const c = await setup();
+    const up = { ...c.up, receipt };
+    const cloud: CloudIO = {
+      put: async () => {
+        c.w.cloud = writeBank(newBank());
+        throw new Error("Couldn't reach the Arca cloud");
+      },
+      get: async () => ({ text: c.w.cloud, etag: "4" }),
+      landed: async (id) => id === receipt,
+    };
+    const r = await swapCloud(c.io, cloud, c.half, up);
+    expect(r.error).toBeNull();
+    expect(r.stuck).toBeUndefined();
+    expect(c.w.disk).toBe(c.half.after);
+    expect(c.w.ended).toBe(true);
+  });
+
+  it("puts the save back when the receipt says it never landed, even with both pokemon gone", async () => {
+    const c = await setup();
+    const up = { ...c.up, receipt };
+    c.w.cloud = writeBank(newBank());
+    const cloud: CloudIO = { put: async () => Promise.reject(new Error("Couldn't reach the Arca cloud")), get: async () => ({ text: c.w.cloud, etag: "4" }), landed: async () => false };
+    const r = await swapCloud(c.io, cloud, c.half, up);
+    expect(r.error).toMatch(/put back/);
+    expect(c.w.disk).toBe(c.before);
+  });
+
+  it("recovery goes by the receipt, and an older server without receipts still gets the careful answer", async () => {
+    const c = await setup();
+    c.w.cloud = writeBank(newBank());
+    const marks = { etag: c.up.etag, text: c.up.text, gave: c.up.gave, took: c.up.took, receipt };
+    const base: CloudIO = { put: async () => "9", get: async () => ({ text: c.w.cloud, etag: "2" }) };
+    expect(await recoverCloud("after", marks, { ...base, landed: async () => true }, async () => true, c.io.end)).toBe("finished");
+    c.w.ended = false;
+    expect(await recoverCloud("after", marks, { ...base, landed: async () => null }, async () => true, c.io.end)).toBe("stuck");
+    expect(c.w.ended).toBe(false);
+    expect(await recoverCloud("after", marks, { ...base, landed: async () => Promise.reject(new Error("offline")) }, async () => true, c.io.end)).toBe("later");
+  });
+});

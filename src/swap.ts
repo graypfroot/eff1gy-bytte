@@ -11,8 +11,9 @@ export interface Writes {
 }
 
 export interface CloudIO {
-  put(text: string, etag: string | null): Promise<string>;
+  put(text: string, etag: string | null, receipt?: string): Promise<string>;
   get(): Promise<{ text: string; etag: string } | null>;
+  landed?(receipt: string): Promise<boolean | null>;
 }
 
 export interface Half {
@@ -31,6 +32,15 @@ const STUCK = "the trade gets sorted out next time Bytte starts";
 export interface Marks {
   gave: string;
   took: string;
+  receipt?: string;
+}
+
+// the receipt goes up with the upload and the server writes it down in the same step, so asking about it is a sure
+// answer. null when there's no answer to be had (an older server, a trade from before receipts), undefined when the
+// server couldn't be reached
+async function receiptSays(cloud: CloudIO, m: Marks): Promise<boolean | null | undefined> {
+  if (!m.receipt || !cloud.landed) return null;
+  return cloud.landed(m.receipt).catch(() => undefined);
 }
 const ids = (b: Bank) => new Set([...b.boxes.flatMap((x) => x.slots), ...(b.held ?? [])].map((e) => e?.id).filter(Boolean));
 export function outcome(text: string, m: Marks): "landed" | "missed" | "unclear" {
@@ -87,7 +97,7 @@ export async function swapFiles(io: Writes, a: Half, b: Half): Promise<{ error: 
 // text and etag on success are the bank as the cloud has it now, which can include changes from other pcs
 export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { number: string; etag: string | null; text: string } & Marks): Promise<{ error: string | null; etag?: string; text?: string; stuck?: boolean }> {
   try {
-    await io.begin({ a: a.side, b: { kind: "cloud", number: bank.number, etag: bank.etag, bank: bank.text, gave: bank.gave, took: bank.took } });
+    await io.begin({ a: a.side, b: { kind: "cloud", number: bank.number, etag: bank.etag, bank: bank.text, gave: bank.gave, took: bank.took, ...(bank.receipt ? { receipt: bank.receipt } : {}) } });
   } catch (e) {
     return { error: said(e) };
   }
@@ -99,10 +109,17 @@ export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { num
   }
   let etag: string;
   try {
-    etag = await cloud.put(bank.text, bank.etag);
+    etag = await cloud.put(bank.text, bank.etag, bank.receipt);
   } catch (e) {
     // a conflict is the server saying no for sure. anything else might have landed with only the answer lost
-    if (!(e instanceof Conflict)) {
+    const says = e instanceof Conflict ? false : await receiptSays(cloud, bank);
+    if (says === undefined) return { error: `${said(e)} Bytte couldn't tell whether your Arca bank took it, ${STUCK}.`, stuck: true };
+    if (says === true) {
+      await finish(io);
+      const now = await cloud.get().catch(() => null);
+      return { error: null, ...(now ? { etag: now.etag, text: now.text } : {}) };
+    }
+    if (says === null) {
       const now = await cloud.get().catch(() => undefined);
       if (now === undefined) return { error: `${said(e)} Bytte couldn't tell whether your Arca bank took it, ${STUCK}.`, stuck: true };
       const seen = now ? outcome(now.text, bank) : "unclear";
@@ -138,7 +155,32 @@ export async function recoverCloud(
     return "nothing";
   }
   if (state !== "after") return "stuck";
-  // it may have landed already, maybe long ago with only the journal left behind, so look before uploading again
+  const says = await receiptSays(cloud, bank);
+  if (says === undefined) return "later";
+  if (says === true) {
+    await end();
+    return "finished";
+  }
+  if (says === false) {
+    try {
+      await cloud.put(bank.text, bank.etag, bank.receipt);
+      await end();
+      return "finished";
+    } catch (e) {
+      if (e instanceof Conflict) return (await undo()) ? "undone" : "stuck";
+      const again = await receiptSays(cloud, bank);
+      if (again === undefined) return "later";
+      if (again) {
+        await end();
+        return "finished";
+      }
+      const now = await cloud.get().catch(() => undefined);
+      if (now === undefined || now?.etag === bank.etag) return "later";
+      return (await undo()) ? "undone" : "stuck";
+    }
+  }
+  // no receipt to go on, so the bank itself has to tell. it may have landed already, maybe long ago with only the
+  // journal left behind, so look before uploading again
   const first = await cloud.get().catch(() => undefined);
   if (first === undefined) return "later";
   const seen = first ? outcome(first.text, bank) : "unclear";
@@ -148,7 +190,7 @@ export async function recoverCloud(
   }
   if (seen === "unclear") return "stuck";
   try {
-    await cloud.put(bank.text, bank.etag);
+    await cloud.put(bank.text, bank.etag, bank.receipt);
     await end();
     return "finished";
   } catch (e) {
