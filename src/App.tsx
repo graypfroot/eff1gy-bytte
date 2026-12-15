@@ -367,7 +367,8 @@ export function App() {
     if (how === "later") say("A trade with your Arca bank got cut off and the cloud can't be reached right now. Bytte tries again in a bit.", true);
     if (how === "stuck") {
       await host.tradeShelve();
-      say(`A trade with your Arca bank got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
+      if (r.a === "after") say(`A trade with your Arca bank got cut off and the bank changed on another PC since, so Bytte can't tell if it went through. Check ${j.a.name} and your bank before trading again. Both versions of the save are in Bytte's save-backups folder.`, true);
+      else say(`A trade with your Arca bank got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
     }
     return { clear: how !== "later", touched: how === "undone" };
   }, [say]);
@@ -659,12 +660,19 @@ export function App() {
       const text = writeBank(p.bank);
       const marks = { gave: p.bank.boxes[pickBank.box].slots[pickBank.slot]!.id, took: bank.bank.boxes[pickBank.box].slots[pickBank.slot]!.id };
       let etag = bank.etag;
+      let now = p.bank;
       const result = (async () => {
         host.setDirty(true);
         try {
           const ha = { file: a.file, side: await journalSide(a.file, beforeA, afterA), before: beforeA, after: afterA };
           const r = await swapCloud(writes, cloudIO(bank.keys), ha, { number: bank.number, etag: bank.etag, text, ...marks });
-          if (r.etag) etag = r.etag;
+          // the screen takes the bank the cloud actually has, so a deposit from another pc can't get written over next time
+          if (r.etag && r.text) {
+            etag = r.etag;
+            now = readBank(r.text);
+            delete now.pending;
+            delete now.arrived;
+          }
           return r.error;
         } finally {
           host.setDirty(false);
@@ -683,7 +691,7 @@ export function App() {
       const error = await result;
       if (!error) {
         setA(await reopen(a, afterA));
-        setBank({ ...bank, bank: p.bank, etag });
+        setBank({ ...bank, bank: now, etag });
       }
       setPickA(null);
       setPickBank(null);

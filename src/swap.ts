@@ -25,21 +25,23 @@ export interface Half {
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const STUCK = "the trade gets sorted out next time Bytte starts";
 
-// gave is the entry this trade put in the bank, took the one it took out. ids are random, so the bank having gave, or no
-// longer having took, means this trade's upload landed, whatever other pcs did to the bank since
+// gave is the entry this trade put in the bank, took the one it took out. ids are random, so only this upload can put
+// gave there. gave there and took gone means it landed, gave missing and took still there means it didn't. both gone
+// can't be told apart from another pc moving things out, so that one goes to a person instead of a guess
 export interface Marks {
   gave: string;
   took: string;
 }
 const ids = (b: Bank) => new Set([...b.boxes.flatMap((x) => x.slots), ...(b.held ?? [])].map((e) => e?.id).filter(Boolean));
-const landed = (text: string, m: Marks) => {
+export function outcome(text: string, m: Marks): "landed" | "missed" | "unclear" {
   try {
     const have = ids(readBank(text));
-    return have.has(m.gave) || !have.has(m.took);
-  } catch {
-    return false;
-  }
-};
+    if (have.has(m.gave) && !have.has(m.took)) return "landed";
+    if (!have.has(m.gave) && have.has(m.took)) return "missed";
+  } catch {}
+  return "unclear";
+}
+const UNCLEAR = "Your Arca bank changed on another PC at the same time, so Bytte can't tell if the trade went through. Nothing was deleted. Bytte keeps both versions of the save in its save-backups folder";
 
 // clearing the journal gets a few goes, a leftover one only means the next trade sorts it out first
 const finish = async (io: Writes) => {
@@ -82,7 +84,8 @@ export async function swapFiles(io: Writes, a: Half, b: Half): Promise<{ error: 
 
 // the save gets written first, then the bank goes up. if the upload's answer got lost on the way it may still have landed,
 // so that gets checked before anything is undone
-export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { number: string; etag: string | null; text: string } & Marks): Promise<{ error: string | null; etag?: string; stuck?: boolean }> {
+// text and etag on success are the bank as the cloud has it now, which can include changes from other pcs
+export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { number: string; etag: string | null; text: string } & Marks): Promise<{ error: string | null; etag?: string; text?: string; stuck?: boolean }> {
   try {
     await io.begin({ a: a.side, b: { kind: "cloud", number: bank.number, etag: bank.etag, bank: bank.text, gave: bank.gave, took: bank.took } });
   } catch (e) {
@@ -98,11 +101,16 @@ export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { num
   try {
     etag = await cloud.put(bank.text, bank.etag);
   } catch (e) {
-    const now = await cloud.get().catch(() => undefined);
-    if (now === undefined) return { error: `${said(e)} Bytte couldn't tell whether your Arca bank took it, ${STUCK}.`, stuck: true };
-    if (now && landed(now.text, bank)) {
-      await finish(io);
-      return { error: null, etag: now.etag };
+    // a conflict is the server saying no for sure. anything else might have landed with only the answer lost
+    if (!(e instanceof Conflict)) {
+      const now = await cloud.get().catch(() => undefined);
+      if (now === undefined) return { error: `${said(e)} Bytte couldn't tell whether your Arca bank took it, ${STUCK}.`, stuck: true };
+      const seen = now ? outcome(now.text, bank) : "unclear";
+      if (now && seen === "landed") {
+        await finish(io);
+        return { error: null, etag: now.etag, text: now.text };
+      }
+      if (seen === "unclear") return { error: `${UNCLEAR}, ${STUCK}.`, stuck: true };
     }
     try {
       await io.write({ ...a.file, data: a.after }, a.before);
@@ -114,7 +122,7 @@ export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { num
     return { error: `${said(e)} ${a.file.name} was put back, so nothing changed.` };
   }
   await finish(io);
-  return { error: null, etag };
+  return { error: null, etag, text: bank.text };
 }
 
 // a cloud trade that got cut off: the save already has its half, so finish the bank, or put the save back if the bank moved on
@@ -132,23 +140,29 @@ export async function recoverCloud(
   if (state !== "after") return "stuck";
   // it may have landed already, maybe long ago with only the journal left behind, so look before uploading again
   const first = await cloud.get().catch(() => undefined);
-  if (first && landed(first.text, bank)) {
+  if (first === undefined) return "later";
+  const seen = first ? outcome(first.text, bank) : "unclear";
+  if (seen === "landed") {
     await end();
     return "finished";
   }
+  if (seen === "unclear") return "stuck";
   try {
     await cloud.put(bank.text, bank.etag);
     await end();
     return "finished";
   } catch (e) {
+    if (e instanceof Conflict) return (await undo()) ? "undone" : "stuck";
     const now = await cloud.get().catch(() => undefined);
     if (now === undefined) return "later";
-    if (now && landed(now.text, bank)) {
+    const again = now ? outcome(now.text, bank) : "unclear";
+    if (again === "landed") {
       await end();
       return "finished";
     }
+    if (again === "unclear") return "stuck";
     // the bank hasn't moved, the upload just didn't get through, so try again next time instead of undoing
-    if (!(e instanceof Conflict) && now && now.etag === bank.etag) return "later";
+    if (now!.etag === bank.etag) return "later";
     return (await undo()) ? "undone" : "stuck";
   }
 }
