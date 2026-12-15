@@ -24,6 +24,7 @@ windows and linux update themselves, bytte shows a restart button when a new one
 ## what it does
 
 - start with upload save file or use arca cloud, then pick one pokemon on each side and trade
+- trade with a friend over the internet. one of you starts a trade and sends the six letter code, the other joins with it
 - saves come from files, your emulators, or straight off your 3ds and switch through [eff1gy link](https://github.com/graypfroot/eff1gy/wiki/Eff1gy-Link)
 - trade evolutions happen when they land. kadabra, machoke, graveler, haunter, the held item ones (metal coat, king's rock, dragon scale and the rest), and karrablast and shelmet when they're traded for each other. an everstone stops it, and legends: arceus doesn't evolve anything by trade
 - from gen 6 on, the pokemon gets the new trainer as its handler, and goes back to its original trainer when it's traded home
@@ -40,6 +41,21 @@ windows and linux update themselves, bytte shows a restart button when a new one
 ## arca cloud
 
 type your [arca](https://github.com/graypfroot/eff1gy-arca) number and your bank becomes the other side of the trade. the bank's pokemon lands in your game like any trade, yours goes into the bank, and arca on your pc picks up the change from the cloud. if the bank changed somewhere else in the meantime, the trade gets undone instead of overwriting it.
+
+## trading with a friend
+
+open your save, then hit trade with a friend on the empty side. one of you starts a trade and gets a code, the other types it in. you each pick a pokemon and see exactly what the other one's putting up (level, trainer, moves, item, ball) before anything happens.
+
+- nothing moves until you both say yes. if either of you changes your pick, both yeses get wiped and you look again
+- the swap happens on the server all at once, so either you both get the other one's pokemon or neither of you does
+- the server only takes real pokemon, checked with eff1gy's code the same way arca's cloud checks banks
+- rooms only live in the server's memory. they're gone 15 minutes after nobody's touching them, or right after you both have your pokemon. nothing gets saved and there's no account
+- if bytte gets cut off after you both said yes, it writes your friend's pokemon in the next time it starts
+
+## the other apps
+
+- [eff1gy](https://github.com/graypfroot/eff1gy) is the save editor all of this is built on
+- [eff1gy arca](https://github.com/graypfroot/eff1gy-arca) is the bank. bytte trades with it through the cloud
 
 ## running it
 

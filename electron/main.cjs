@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { makeSaves, keep, writeSafe } = require("./saves.cjs");
+const { stateOf, recoverFiles } = require("./journal.cjs");
 const path = require("node:path");
 const link = require("../eff1gy/electron/link.cjs");
 const { findSaves } = require("../eff1gy/electron/emulators.cjs");
@@ -65,6 +66,8 @@ ipcMain.on("app:dirty", (_e, on) => {
 const journal = () => path.join(home(), "trade.json");
 ipcMain.handle("trade:begin", (_e, entry) => {
   if (!entry || typeof entry !== "object") throw new Error("bad trade");
+  // a trade that hasn't finished yet has to be sorted out before another one starts, or its journal would get lost
+  if (fs.existsSync(journal())) throw new Error("The last trade hasn't finished yet. Restart Bytte so it can sort that one out first.");
   fs.mkdirSync(home(), { recursive: true });
   writeSafe(journal(), JSON.stringify(entry));
   return true;
@@ -74,11 +77,34 @@ ipcMain.handle("trade:end", () => {
   return true;
 });
 
-const fileState = (side) => {
-  if (!side?.path || !fs.existsSync(side.path)) return "unknown";
-  const now = hashOf(fs.readFileSync(side.path));
-  return now === side.afterHash ? "after" : now === side.beforeHash ? "before" : "changed";
+const disk = {
+  read: (file) => (fs.existsSync(file) ? fs.readFileSync(file) : null),
+  hash: hashOf,
+  write: (file, data) => {
+    keep(path.join(home(), "save-backups"), `${path.basename(file)}.`, fs.readFileSync(file));
+    writeSafe(file, data);
+  },
 };
+const fileState = (side) => stateOf(side, disk.read, disk.hash);
+
+// a trade bytte can't sort out on its own gets moved next to the save backups, so it stops blocking new trades but nothing in it is lost
+function shelve() {
+  if (!fs.existsSync(journal())) return false;
+  const dir = path.join(home(), "save-backups");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.renameSync(journal(), path.join(dir, `unfinished-trade-${Date.now()}.json`));
+  return true;
+}
+ipcMain.handle("trade:shelve", () => shelve());
+
+// the server said a friend trade happened, so from here on it only ever gets finished, never backed out
+ipcMain.handle("trade:mark", () => {
+  if (!fs.existsSync(journal())) return false;
+  const entry = JSON.parse(fs.readFileSync(journal(), "utf8"));
+  entry.b.done = true;
+  writeSafe(journal(), JSON.stringify(entry));
+  return true;
+});
 
 // runs once on start. hands back what's left for the window to finish (cloud halves) and what it sorted out itself
 ipcMain.handle("trade:recover", () => {
@@ -90,20 +116,11 @@ ipcMain.handle("trade:recover", () => {
     fs.rmSync(journal(), { force: true });
     return null;
   }
-  const a = fileState(entry.a);
-  if (entry.b?.kind === "cloud") return { kind: "cloud", a, entry };
-  const b = fileState(entry.b);
-  if ((a === "after" && b === "after") || (a === "before" && b === "before")) {
-    fs.rmSync(journal(), { force: true });
-    return { kind: "files", result: a === "after" ? "done" : "nothing" };
-  }
-  if (a === "after" && b === "before") {
-    keep(path.join(home(), "save-backups"), `${path.basename(entry.b.path)}.`, fs.readFileSync(entry.b.path));
-    writeSafe(entry.b.path, Buffer.from(entry.b.after, "base64"));
-    fs.rmSync(journal(), { force: true });
-    return { kind: "files", result: "finished", name: path.basename(entry.b.path) };
-  }
-  return { kind: "files", result: "stuck", names: [entry.a?.name, entry.b?.name] };
+  if (entry.b?.kind === "cloud" || entry.b?.kind === "friend") return { kind: entry.b.kind, a: fileState(entry.a), entry };
+  const r = recoverFiles(entry, disk);
+  if (r.result === "stuck") shelve();
+  else fs.rmSync(journal(), { force: true });
+  return { kind: "files", ...r };
 });
 
 // the window finishes a cloud trade itself, these let it put the save back when the cloud half can't happen
@@ -111,9 +128,17 @@ ipcMain.handle("trade:undo", (_e) => {
   if (!fs.existsSync(journal())) return false;
   const entry = JSON.parse(fs.readFileSync(journal(), "utf8"));
   if (fileState(entry.a) !== "after") return false;
-  keep(path.join(home(), "save-backups"), `${path.basename(entry.a.path)}.`, fs.readFileSync(entry.a.path));
-  writeSafe(entry.a.path, Buffer.from(entry.a.before, "base64"));
+  disk.write(entry.a.path, Buffer.from(entry.a.before, "base64"));
   fs.rmSync(journal(), { force: true });
+  return true;
+});
+
+// a friend trade that went through on the server but never got written here
+ipcMain.handle("trade:redo", (_e) => {
+  if (!fs.existsSync(journal())) return false;
+  const entry = JSON.parse(fs.readFileSync(journal(), "utf8"));
+  if (fileState(entry.a) !== "before") return false;
+  disk.write(entry.a.path, Buffer.from(entry.a.after, "base64"));
   return true;
 });
 

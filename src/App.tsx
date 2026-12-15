@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openSave, PARTY, type Loc, type Mon, type SaveFile } from "../eff1gy/src/lib";
 import { Icon } from "../eff1gy/src/components/Icon";
 import { Sprite } from "../eff1gy/src/components/Sprite";
 import { formName } from "../eff1gy/src/components/Storage";
 import type { LinkTarget } from "../eff1gy/src/components/ConsoleSaves";
-import { readBank, writeBank, type Bank, type Spot } from "./bank";
-import { cloud, Conflict, keysFor, normalize, type Keys } from "./cloud";
+import { deposit, newBank, readBank, writeBank, type Bank, type Entry, type Spot } from "./bank";
+import { cleanCode, friends, Gone, Late, type Room, type RoomView } from "./friend";
+import { cloud, keysFor, normalize, type Keys } from "./cloud";
 import { host, journalSide, type Opened } from "./host";
 import { OpenDialog } from "./OpenDialog";
 import { TradeShow, type Look } from "./TradeShow";
 import { commit, commitBank, prepare, prepareBank } from "./trade";
+import { recoverCloud, swapCloud, swapFiles, type CloudIO, type Writes } from "./swap";
 import logo from "../assets/logo.png";
 
 interface Side {
@@ -48,6 +50,15 @@ async function writeOne(file: Opened, bytes: Uint8Array) {
   } else await host.writeSave(file, bytes);
 }
 
+const writes: Writes = { begin: (j) => host.tradeBegin(j), end: () => host.tradeEnd(), write: (file, bytes) => writeSide(file, bytes) };
+const cloudIO = (keys: Keys): CloudIO => ({
+  put: (text, etag) => cloud(keys).put("bank", new TextEncoder().encode(text), etag),
+  get: async () => {
+    const got = await cloud(keys).get("bank");
+    return got ? { text: new TextDecoder().decode(got.data), etag: got.etag } : null;
+  },
+});
+
 function BoxNav({ label, at, total, go }: { label: string; at: number; total: number; go: (n: number) => void }) {
   return (
     <div className="boxnav">
@@ -58,7 +69,7 @@ function BoxNav({ label, at, total, go }: { label: string; at: number; total: nu
   );
 }
 
-function SavePanel({ side, right, pick, onPick, onOpen }: { side: Side | null; right?: boolean; pick: Loc | null; onPick: (l: Loc | null) => void; onOpen: () => void }) {
+function SavePanel({ side, right, pick, locked, onPick, onOpen, onFriend }: { side: Side | null; right?: boolean; pick: Loc | null; locked?: boolean; onPick: (l: Loc | null) => void; onOpen: () => void; onFriend?: () => void }) {
   const [box, setBox] = useState(0);
   const [party, setParty] = useState(false);
   useEffect(() => {
@@ -70,6 +81,7 @@ function SavePanel({ side, right, pick, onPick, onOpen }: { side: Side | null; r
       <section className={"side" + (right ? " right" : "")}>
         <div className="empty-side">
           <button className="btn primary" onClick={onOpen}><Icon name="folder" size={15} /> Open a save</button>
+          {onFriend && <button className="btn" onClick={onFriend}>Trade with a friend</button>}
         </div>
       </section>
     );
@@ -83,7 +95,7 @@ function SavePanel({ side, right, pick, onPick, onOpen }: { side: Side | null; r
           <b title={side.file.name}>{side.file.name}</b>
           <span>{s.game} · {s.trainer.name}</span>
         </div>
-        <button className="btn ghost sm" onClick={onOpen}>Change</button>
+        <button className="btn ghost sm" disabled={locked} onClick={onOpen}>Change</button>
       </div>
       <div className="panel-head">
         <button className={"btn sm party-toggle" + (party ? " on" : "")} onClick={() => setParty(!party)}>Party</button>
@@ -94,7 +106,7 @@ function SavePanel({ side, right, pick, onPick, onOpen }: { side: Side | null; r
           const m = s.get(loc);
           const on = !!pick && pick.box === loc.box && pick.index === loc.index;
           return (
-            <button key={`${loc.box}-${loc.index}`} title={m ? nameOf(s, m) : undefined} disabled={!m || m.bad} className={"slot" + (m ? " filled" : "") + (on ? " sel" : "")} onClick={() => onPick(on ? null : loc)}>
+            <button key={`${loc.box}-${loc.index}`} title={m ? nameOf(s, m) : undefined} disabled={!m || m.bad || locked} className={"slot" + (m ? " filled" : "") + (on ? " sel" : "")} onClick={() => onPick(on ? null : loc)}>
               {m && <Sprite species={m.species} form={formName(s, m)} shiny={s.isShiny(m)} egg={m.isEgg} bad={m.bad} />}
             </button>
           );
@@ -131,6 +143,78 @@ function BankPanel({ bank, pick, onPick, onLeave }: { bank: CloudBank; pick: Spo
           );
         })}
       </div>
+    </section>
+  );
+}
+
+const onlyIn = (e: Entry) => {
+  const b = newBank();
+  b.boxes[0].slots[0] = e;
+  return b;
+};
+const lookOfEntry = (e: Entry): Look => ({ species: e.portable.species, form: e.portable.formLabel, shiny: e.portable.shiny, egg: e.egg, name: e.portable.defaultName ? e.portable.name : e.portable.nickname });
+
+function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { room: Room | null; view: RoomView | null; busy: boolean; onStart: () => void; onJoin: (code: string) => void; onLeave: () => void; onBack: () => void }) {
+  const [text, setText] = useState("");
+  const [copied, setCopied] = useState(false);
+  if (!room) {
+    const code = cleanCode(text);
+    return (
+      <section className="side right friend">
+        <div className="panel-head">
+          <div className="who"><b>Trade with a friend</b></div>
+          <button className="btn ghost sm" onClick={onBack}>Back</button>
+        </div>
+        <div className="friend-start">
+          <button className="btn primary" disabled={busy} onClick={onStart}>Start a trade</button>
+          <div className="or"><span>or join one</span></div>
+          <div className="join">
+            <input className="field code-field" value={text} maxLength={8} spellCheck={false} placeholder="Code" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && code && onJoin(code)} />
+            <button className="btn" disabled={busy || !code} onClick={() => code && onJoin(code)}>Join</button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+  const e = view?.theirs ?? null;
+  const p = e?.portable;
+  const status = !view?.partner ? "Waiting for your friend to join" : !e ? "Your friend is picking" : view.confirmed.them ? "Your friend said yes" : "Your friend picked";
+  return (
+    <section className="side right friend">
+      <div className="panel-head">
+        <div className="who">
+          <b>Trade code</b>
+          <span>{status}</span>
+        </div>
+        <button className="btn ghost sm" disabled={busy} onClick={onLeave}>Leave</button>
+      </div>
+      <button className="code-box" title="Copy" onClick={() => void navigator.clipboard.writeText(room.code).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })}>
+        <span className="code">{room.code}</span>
+        <span className="copy">{copied ? "Copied" : "Copy"}</span>
+      </button>
+      {e && p ? (
+        <div className="offer">
+          <div className="offer-top">
+            <div className="pic"><Sprite species={p.species} form={p.formLabel} shiny={p.shiny} egg={e.egg} /></div>
+            <div className="who">
+              <b>{e.egg ? "Egg" : p.defaultName ? p.name : `${p.nickname} (${p.name})`}{p.shiny ? " ★" : ""}</b>
+              <span>Lv. {p.level} · {e.game}</span>
+            </div>
+          </div>
+          <dl>
+            <dt>Trainer</dt><dd>{p.otName}</dd>
+            {p.abilityLabel && <><dt>Ability</dt><dd>{p.abilityLabel}</dd></>}
+            <dt>Item</dt><dd>{p.itemLabel || "None"}</dd>
+            {p.ballLabel && <><dt>Ball</dt><dd>{p.ballLabel}</dd></>}
+            <dt>Moves</dt><dd>{p.moves.map((m) => m.name).filter(Boolean).join(", ") || "None"}</dd>
+          </dl>
+        </div>
+      ) : (
+        <div className="offer empty" />
+      )}
     </section>
   );
 }
@@ -208,7 +292,12 @@ interface Showing {
 }
 
 export function App() {
-  const [mode, setMode] = useState<"start" | "files" | "cloud">("start");
+  const [mode, setMode] = useState<"start" | "files" | "cloud" | "friend">("start");
+  const [room, setRoom] = useState<Room | null>(null);
+  const [view, setView] = useState<RoomView | null>(null);
+  const [sent, setSent] = useState<{ key: string; sum: string } | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [a, setA] = useState<Side | null>(null);
   const [b, setB] = useState<Side | null>(null);
   const [bank, setBank] = useState<CloudBank | null>(null);
@@ -228,30 +317,64 @@ export function App() {
 
   useEffect(() => host.onUpdate(setUpdate), []);
 
-  // a trade that got cut off last time gets finished or put back before anything else
-  useEffect(() => {
-    void host.tradeRecover().then(async (r) => {
-      if (!r) return;
-      if (r.kind === "files") {
-        if (r.result === "finished") say(`A trade got cut off last time. Bytte finished it, ${r.name} is up to date now.`);
-        if (r.result === "stuck") say(`A trade got cut off last time and ${r.names?.filter(Boolean).join(" or ")} changed since, so Bytte left both alone. Backups are in Bytte's save-backups folder.`, true);
-        return;
-      }
-      const j = r.entry;
-      const cloudSide = j.b as Extract<typeof j.b, { kind: "cloud" }>;
-      if (r.a === "before") return void host.tradeEnd();
-      if (r.a !== "after") return say(`A trade with your Arca bank got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
-      try {
-        const keys = await keysFor(cloudSide.number);
-        await cloud(keys).put("bank", new TextEncoder().encode(cloudSide.bank), cloudSide.etag);
+  // a trade that got cut off, or whose journal never got cleared, gets finished or put back before anything else.
+  // clear is false when it couldn't be sorted out, touched is true when a save on disk changed
+  const settle = useCallback(async (): Promise<{ clear: boolean; touched: boolean }> => {
+    const r = await host.tradeRecover();
+    if (!r) return { clear: true, touched: false };
+    if (r.kind === "files") {
+      if (r.result === "finished") say(`A trade got cut off before. Bytte finished it, ${r.name} is up to date now.`);
+      if (r.result === "stuck") say(`A trade got cut off before and ${r.names?.filter(Boolean).join(" or ")} changed since, so Bytte left both alone. Backups are in Bytte's save-backups folder.`, true);
+      return { clear: true, touched: r.result === "finished" };
+    }
+    const j = r.entry;
+    if (r.kind === "friend") {
+      const fb = j.b as Extract<typeof j.b, { kind: "friend" }>;
+      const room = { code: fb.code, seat: fb.seat };
+      if (r.a === "after") {
         await host.tradeEnd();
-        say("A trade with your Arca bank got cut off last time. Bytte finished it.");
-      } catch {
-        const undone = await host.tradeUndo();
-        say(undone ? `A trade with your Arca bank got cut off and couldn't finish, so ${j.a.name} was put back how it was.` : "A trade with your Arca bank got cut off and couldn't be sorted out. Backups are in Bytte's save-backups folder.", !undone);
+        void friends().got(room).catch(() => {});
+        return { clear: true, touched: false };
       }
-    });
+      if (r.a !== "before") {
+        await host.tradeShelve();
+        say(`A trade with a friend got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
+        return { clear: true, touched: false };
+      }
+      let done = !!fb.done;
+      if (!done) {
+        try {
+          await friends().leave(room);
+        } catch (e) {
+          if (e instanceof Late) done = true;
+          else if (!(e instanceof Gone)) {
+            say("A trade with a friend got cut off and the trade server can't be reached right now. Bytte tries again in a bit.", true);
+            return { clear: false, touched: false };
+          }
+        }
+      }
+      if (done) {
+        await host.tradeRedo();
+        void friends().got(room).catch(() => {});
+        say(`A trade with a friend got cut off. Bytte finished it, ${j.a.name} has your friend's Pokémon now.`);
+      }
+      await host.tradeEnd();
+      return { clear: true, touched: done };
+    }
+    const cb = j.b as Extract<typeof j.b, { kind: "cloud" }>;
+    const how = await recoverCloud(r.a, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took }, cloudIO(await keysFor(cb.number)), () => host.tradeUndo(), () => host.tradeEnd());
+    if (how === "undone") say(`A trade with your Arca bank got cut off and couldn't finish, so ${j.a.name} was put back how it was.`);
+    if (how === "later") say("A trade with your Arca bank got cut off and the cloud can't be reached right now. Bytte tries again in a bit.", true);
+    if (how === "stuck") {
+      await host.tradeShelve();
+      say(`A trade with your Arca bank got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
+    }
+    return { clear: how !== "later", touched: how === "undone" };
   }, [say]);
+
+  useEffect(() => {
+    void settle();
+  }, [settle]);
 
   const openInto = useCallback(async (which: Which, get: () => Promise<Opened | null>) => {
     try {
@@ -288,11 +411,13 @@ export function App() {
     if (!a || !pickA) return null;
     if (mode === "files" && b && pickB) return prepare(a.save, pickA, b.save, pickB);
     if (mode === "cloud" && bank && pickBank) return prepareBank(a.save, pickA, bank.bank, pickBank);
+    if (mode === "friend" && view?.theirs) return prepareBank(a.save, pickA, onlyIn(view.theirs), { box: 0, slot: 0 });
     return null;
-  }, [mode, a, b, bank, pickA, pickB, pickBank]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, a, b, bank, pickA, pickB, pickBank, view?.theirsSum]);
 
   const lookA = a && pickA && a.save.get(pickA) ? lookOf(a.save, a.save.get(pickA)!) : null;
-  const lookB = mode === "files" ? (b && pickB && b.save.get(pickB) ? lookOf(b.save, b.save.get(pickB)!) : null) : bank && pickBank ? (() => {
+  const lookB = mode === "friend" ? (view?.theirs ? lookOfEntry(view.theirs) : null) : mode === "files" ? (b && pickB && b.save.get(pickB) ? lookOf(b.save, b.save.get(pickB)!) : null) : bank && pickBank ? (() => {
     const e = bank.bank.boxes[pickBank.box]?.slots[pickBank.slot];
     return e ? { species: e.portable.species, form: e.portable.formLabel, shiny: e.portable.shiny, egg: e.egg, name: e.portable.defaultName ? e.portable.name : e.portable.nickname } : null;
   })() : null;
@@ -301,6 +426,12 @@ export function App() {
   const noteFor = (card: Which) => {
     if (!preview?.ok) return {};
     const arrival = "intoA" in preview ? (card === "a" ? preview.intoB : preview.intoA) : card === "b" ? preview.intoSave : null;
+    if (mode === "friend" && card === "b" && arrival && a) {
+      return {
+        note: arrival.evolved ? `Evolves into ${speciesName(a.save, arrival.evolved.into)}` : undefined,
+        lose: arrival.dropped.length ? `Leaves behind ${arrival.dropped.join(", ")}` : undefined,
+      };
+    }
     const save = card === "a" ? b?.save : a?.save;
     if (!arrival || !save) return {};
     return {
@@ -309,10 +440,102 @@ export function App() {
     };
   };
 
+  // friend rooms: keep an eye on the room, and offer whatever's picked on the left
+  const keyOf = (l: Loc | null) => (l ? `${l.box}-${l.index}` : "");
+  const job = useRef<null | (() => Promise<void>)>(null);
+  const dropRoom = useCallback(() => {
+    setRoom(null);
+    setView(null);
+    setSent(null);
+    setWaiting(false);
+    job.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!room) return;
+    let live = true;
+    const tick = () =>
+      friends().look(room).then((v) => live && setView(v)).catch(async (e) => {
+        if (!live || !(e instanceof Gone)) return;
+        // gone while we said yes means they backed out first, the trade never happened
+        if (waiting) await host.tradeEnd();
+        dropRoom();
+        say(waiting ? "Your friend left before saying yes. Nothing changed." : "Your friend left the trade.", true);
+      });
+    void tick();
+    const t = setInterval(tick, 1500);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [room, waiting, dropRoom, say]);
+
+  useEffect(() => {
+    if (mode !== "friend" || !room || !a || !pickA || waiting) return;
+    const m = a.save.get(pickA);
+    if (!m) return;
+    const e = deposit(newBank(), a.save, m, { box: 0, slot: 0 });
+    if ("error" in e) return say(e.error, true);
+    let live = true;
+    friends().offer(room, e).then((r) => live && setSent({ key: keyOf(pickA), sum: r.sum })).catch((err) => live && say(said(err), true));
+    return () => {
+      live = false;
+    };
+  }, [mode, room, a, pickA, waiting, say]);
+
+  useEffect(() => {
+    if (waiting && view?.state === "done" && job.current) {
+      const run = job.current;
+      job.current = null;
+      void run();
+    }
+  }, [waiting, view]);
+
+  const startRoom = async () => {
+    setBusy(true);
+    try {
+      setRoom(await friends().open());
+    } catch (e) {
+      say(said(e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const joinRoom = async (code: string) => {
+    setBusy(true);
+    try {
+      setRoom(await friends().join(code));
+    } catch (e) {
+      say(said(e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const leaveRoom = async () => {
+    if (!room) return;
+    try {
+      await friends().leave(room);
+    } catch (e) {
+      // both already said yes, so it goes through
+      if (e instanceof Late) return setView((v) => (v ? { ...v, state: "done" } : v));
+    }
+    if (waiting) await host.tradeEnd();
+    dropRoom();
+  };
+
   const reopen = async (side: Side, bytes: Uint8Array): Promise<Side> => ({ file: { ...side.file, data: bytes }, save: await openSave(bytes, side.file.name) });
 
   const doTrade = useCallback(async () => {
     if (!a || !pickA || !preview?.ok) return;
+    const old = await settle();
+    if (!old.clear) return;
+    if (old.touched) {
+      setA(null);
+      setB(null);
+      setPickA(null);
+      setPickB(null);
+      return say("Bytte finished an older trade on these saves first. Open them again to pick up the change.", true);
+    }
     if (mode === "files" && b && pickB && "intoA" in preview) {
       const beforeA = a.file.data;
       const beforeB = b.file.data;
@@ -330,29 +553,9 @@ export function App() {
       const result = (async () => {
         host.setDirty(true);
         try {
-          await host.tradeBegin({ a: await journalSide(a.file, beforeA, afterA), b: await journalSide(b.file, beforeB, afterB) });
-          try {
-            await writeSide(a.file, afterA);
-          } catch (e) {
-            await host.tradeEnd();
-            throw e;
-          }
-          try {
-            await writeSide(b.file, afterB);
-          } catch (e) {
-            // the second save wouldn't take it, so the first goes back to how it was
-            try {
-              await writeSide({ ...a.file, data: afterA }, beforeA);
-            } catch {
-              throw new Error(`${said(e)} Bytte couldn't put ${a.file.name} back either, the trade gets sorted out next time Bytte starts.`);
-            }
-            await host.tradeEnd();
-            throw new Error(`${said(e)} ${a.file.name} was put back, so nothing changed.`);
-          }
-          await host.tradeEnd();
-          return null;
-        } catch (e) {
-          return said(e);
+          const ha = { file: a.file, side: await journalSide(a.file, beforeA, afterA), before: beforeA, after: afterA };
+          const hb = { file: b.file, side: await journalSide(b.file, beforeB, afterB), before: beforeB, after: afterB };
+          return (await swapFiles(writes, ha, hb)).error;
         } finally {
           host.setDirty(false);
         }
@@ -377,6 +580,72 @@ export function App() {
       setPickB(null);
       return;
     }
+    if (mode === "friend" && room && view?.theirs && view.theirsSum && "intoSave" in preview) {
+      if (sent?.key !== keyOf(pickA)) return say("Still sending your Pokémon to your friend, try again in a second.", true);
+      const theirs = view.theirs;
+      const beforeA = a.file.data;
+      const left = lookOf(a.save, a.save.get(pickA)!);
+      const right = lookOfEntry(theirs);
+      const wa = await openSave(beforeA, a.file.name);
+      const p = prepareBank(wa, pickA, onlyIn(theirs), { box: 0, slot: 0 });
+      if (!p.ok) return say(p.reason, true);
+      const err = commitBank(wa, pickA, p);
+      if (err) return say(err, true);
+      const afterA = wa.export();
+      const side = a;
+      // the journal goes down before saying yes, so a crash while waiting still gets sorted out
+      try {
+        await host.tradeBegin({ a: await journalSide(a.file, beforeA, afterA), b: { kind: "friend", code: room.code, seat: room.seat } });
+      } catch (e) {
+        return say(said(e), true);
+      }
+      job.current = async () => {
+        // the room's job is done, stop watching it so its cleanup isn't mistaken for the friend leaving
+        dropRoom();
+        const result = (async () => {
+          host.setDirty(true);
+          try {
+            await host.tradeMark().catch(() => {});
+            await writeSide(side.file, afterA);
+            await host.tradeEnd();
+            void friends().got(room).catch(() => {});
+            return null;
+          } catch (e) {
+            return `${said(e)} Your friend's Pokémon is safe, Bytte writes it in next time it starts.`;
+          } finally {
+            host.setDirty(false);
+          }
+        })();
+        const evo = p.intoSave.evolved;
+        setShowing({
+          left,
+          right,
+          intoLeft: { now: lookOf(wa, p.intoSave.mon), was: evo ? { ...right, name: speciesName(wa, evo.from) } : undefined },
+          intoRight: { now: left },
+          leftLabel: side.save.trainer.name || side.file.name,
+          rightLabel: theirs.portable.otName || "Your friend",
+          result,
+        });
+        const error = await result;
+        if (!error) setA(await reopen(side, afterA));
+        setPickA(null);
+      };
+      setWaiting(true);
+      try {
+        setView(await friends().confirm(room, view.theirsSum));
+      } catch (e) {
+        if (e instanceof Gone) return;
+        // a lost answer might still have counted, so only back out when the room says it didn't
+        const now = await friends().look(room).catch(() => null);
+        if (now?.confirmed.me) return setView(now);
+        if (now?.state === "done") return setView(now);
+        job.current = null;
+        setWaiting(false);
+        await host.tradeEnd();
+        say(said(e), true);
+      }
+      return;
+    }
     if (mode === "cloud" && bank && pickBank && "intoSave" in preview) {
       const beforeA = a.file.data;
       const left = lookOf(a.save, a.save.get(pickA)!);
@@ -388,33 +657,15 @@ export function App() {
       if (err) return say(err, true);
       const afterA = wa.export();
       const text = writeBank(p.bank);
+      const marks = { gave: p.bank.boxes[pickBank.box].slots[pickBank.slot]!.id, took: bank.bank.boxes[pickBank.box].slots[pickBank.slot]!.id };
       let etag = bank.etag;
       const result = (async () => {
         host.setDirty(true);
         try {
-          await host.tradeBegin({ a: await journalSide(a.file, beforeA, afterA), b: { kind: "cloud", number: bank.number, etag: bank.etag, bank: text } });
-          try {
-            await writeSide(a.file, afterA);
-          } catch (e) {
-            await host.tradeEnd();
-            throw e;
-          }
-          try {
-            etag = await cloud(bank.keys).put("bank", new TextEncoder().encode(text), bank.etag);
-          } catch (e) {
-            try {
-              await writeSide({ ...a.file, data: afterA }, beforeA);
-            } catch {
-              throw new Error(`${said(e)} Bytte couldn't put ${a.file.name} back either, the trade gets sorted out next time Bytte starts.`);
-            }
-            await host.tradeEnd();
-            if (e instanceof Conflict) throw new Error("Your Arca bank changed somewhere else since Bytte opened it, so the trade was undone. Open it again and try once more.");
-            throw e;
-          }
-          await host.tradeEnd();
-          return null;
-        } catch (e) {
-          return said(e);
+          const ha = { file: a.file, side: await journalSide(a.file, beforeA, afterA), before: beforeA, after: afterA };
+          const r = await swapCloud(writes, cloudIO(bank.keys), ha, { number: bank.number, etag: bank.etag, text, ...marks });
+          if (r.etag) etag = r.etag;
+          return r.error;
         } finally {
           host.setDirty(false);
         }
@@ -437,7 +688,7 @@ export function App() {
       setPickA(null);
       setPickBank(null);
     }
-  }, [mode, a, b, bank, pickA, pickB, pickBank, preview, lookB, say]);
+  }, [mode, a, b, bank, pickA, pickB, pickBank, preview, lookB, say, settle, room, view, sent, dropRoom]);
 
   const ready = !!preview?.ok;
   const why = preview && !preview.ok ? preview.reason : null;
@@ -448,8 +699,10 @@ export function App() {
         <img className="bytte-logo" src={logo} alt="" />
         <b>Bytte</b>
         <span className="grow" />
-        {mode !== "start" && (
+        {mode !== "start" && !waiting && (
           <button className="btn ghost" onClick={() => {
+            if (room) void friends().leave(room).catch(() => {});
+            dropRoom();
             setMode("start");
             setA(null);
             setB(null);
@@ -482,24 +735,29 @@ export function App() {
             <div className="start-cards">
               <button className="start-card" onClick={startFiles}>
                 <span className="glyph">{glyph(UPLOAD)}</span>
-                <b>Upload save file</b>
-                <span>Trade between two saves</span>
+                <span className="words"><b>Upload save file</b><span>Trade between two saves</span></span>
               </button>
               <button className="start-card" onClick={() => void startCloud()}>
                 <span className="glyph">{glyph(CLOUD)}</span>
-                <b>Use Arca Cloud</b>
-                <span>Trade with your Arca bank</span>
+                <span className="words"><b>Use Arca Cloud</b><span>Trade with your Arca bank</span></span>
               </button>
             </div>
           </div>
         </main>
       ) : (
         <main className="trade">
-          <SavePanel side={a} pick={pickA} onPick={setPickA} onOpen={() => setOpening("a")} />
+          <SavePanel side={a} pick={pickA} locked={waiting} onPick={setPickA} onOpen={() => setOpening("a")} />
           <div className="middle">
-            <PickCard look={lookA} from={a ? a.save.game : "First save"} {...noteFor("a")} />
-            <button className="btn primary trade-btn" disabled={!ready} onClick={() => void doTrade()}>{glyph(SWAP)}Trade</button>
-            <PickCard look={lookB} from={mode === "cloud" ? "Arca Cloud" : b ? b.save.game : "Second save"} {...noteFor("b")} />
+            <PickCard look={lookA} from={a ? a.save.game : mode === "friend" ? "Your save" : "First save"} {...noteFor("a")} />
+            {waiting ? (
+              <div className="waiting">
+                <button className="btn primary trade-btn" disabled>Waiting for your friend</button>
+                <button className="btn ghost sm" onClick={() => void leaveRoom()}>Cancel</button>
+              </div>
+            ) : (
+              <button className="btn primary trade-btn" disabled={!ready || (mode === "friend" && sent?.key !== keyOf(pickA))} onClick={() => void doTrade()}>{glyph(SWAP)}Trade</button>
+            )}
+            <PickCard look={lookB} from={mode === "cloud" ? "Arca Cloud" : mode === "friend" ? (view?.theirs ? view.theirs.game : "Your friend") : b ? b.save.game : "Second save"} {...noteFor("b")} />
             {why && <div className="why">{why}</div>}
           </div>
           {mode === "cloud" && bank ? (
@@ -508,8 +766,18 @@ export function App() {
               setMode("start");
               void host.setCloud(null);
             }} />
+          ) : mode === "friend" ? (
+            <FriendPanel room={room} view={view} busy={busy} onStart={() => void startRoom()} onJoin={(c) => void joinRoom(c)} onLeave={() => void leaveRoom()} onBack={() => {
+              if (room) void friends().leave(room).catch(() => {});
+              dropRoom();
+              setMode("files");
+            }} />
           ) : (
-            <SavePanel side={b} right pick={pickB} onPick={setPickB} onOpen={() => setOpening("b")} />
+            <SavePanel side={b} right pick={pickB} onPick={setPickB} onOpen={() => setOpening("b")} onFriend={() => {
+              setMode("friend");
+              setB(null);
+              setPickB(null);
+            }} />
           )}
         </main>
       )}

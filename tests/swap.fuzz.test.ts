@@ -1,0 +1,270 @@
+import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import { describe, it } from "vitest";
+import { openSave, type Loc, type Mon, type SaveFile } from "../eff1gy/src/lib";
+import { BUILDERS } from "../eff1gy/tests/all-fixtures";
+import { deposit, newBank, readBank, writeBank, type Bank, type Entry } from "../src/bank";
+import { Conflict } from "../src/cloud";
+import type { Journal, Opened } from "../src/host";
+import { recoverCloud, swapCloud, swapFiles, type CloudIO, type Writes } from "../src/swap";
+import { commit, commitBank, prepare, prepareBank } from "../src/trade";
+
+const { stateOf, recoverFiles } = createRequire(import.meta.url)("../electron/journal.cjs");
+
+// thousands of random trades between two saves and an arca bank, with writes failing, uploads whose answer gets lost,
+// other pcs changing the bank, and the app dying at random. every pokemon has its own nickname and has to exist exactly
+// once across both saves and the bank, as a restart would find them
+
+function rng(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const hash = (d: Uint8Array) => createHash("sha256").update(d).digest("hex");
+const b64 = (d: Uint8Array) => Buffer.from(d).toString("base64");
+
+interface World {
+  disk: Record<string, Uint8Array>;
+  seen: Record<string, string>;
+  journal: Journal | null;
+  cloud: { text: string; etag: string; n: number };
+  life: number;
+  fail: number;
+  tokens: Set<string>;
+  made: number;
+  log: string[];
+}
+
+const PATHS = { a: "C:/saves/emerald.sav", b: "C:/saves/firered.sav" };
+const tokensIn = (s: SaveFile) => [...s.all()].map(([m]) => m.nickname);
+const bankTokens = (b: Bank) => [...b.boxes.flatMap((x) => x.slots), ...(b.held ?? [])].filter((e): e is Entry => !!e).map((e) => e.portable.nickname);
+
+function make(s: SaveFile, w: World, r: () => number): Mon {
+  const m = s.blank();
+  s.setSpecies(m, [64, 67, 75, 93, 25, 133, 1, 4, 7, 95][Math.floor(r() * 10)]);
+  s.setLevel(m, 20 + Math.floor(r() * 30));
+  m.nickname = `N${(w.made++).toString(36).toUpperCase()}`;
+  m.isNicknamed = true;
+  m.dirty = true;
+  s.fixup(m);
+  return m;
+}
+
+// the desktop side: saves only get written when they still hold what bytte last saw, the journal refuses a second trade
+function writesFor(w: World, r: () => number): Writes {
+  const life = w.life;
+  const alive = () => {
+    if (life !== w.life) throw new Error("this app is gone");
+  };
+  return {
+    begin: async (j) => {
+      await Promise.resolve();
+      alive();
+      if (w.journal) throw new Error("The last trade hasn't finished yet");
+      if (r() < w.fail) throw new Error("couldn't write the journal");
+      w.journal = j;
+    },
+    end: async () => {
+      await Promise.resolve();
+      alive();
+      if (r() < w.fail) throw new Error("couldn't clear the journal");
+      w.journal = null;
+    },
+    write: async (file: Opened, bytes: Uint8Array) => {
+      await Promise.resolve();
+      alive();
+      if (hash(w.disk[file.path]) !== w.seen[file.path]) throw new Error(`${file.name} changed on disk`);
+      if (r() < w.fail) throw new Error(`couldn't write ${file.name}`);
+      w.disk[file.path] = bytes;
+      w.seen[file.path] = hash(bytes);
+    },
+  };
+}
+
+// the arca server: uploads need the etag they were based on. some fail before landing, some land and the answer gets lost
+function cloudFor(w: World, r: () => number, steady = false): CloudIO {
+  const life = w.life;
+  return {
+    put: async (text, etag) => {
+      await Promise.resolve();
+      if (!steady && life !== w.life) throw new Error("this app is gone");
+      if (!steady && r() < w.fail) throw new Error("Couldn't reach the Arca cloud");
+      if (etag !== w.cloud.etag) throw new Conflict(w.cloud.etag);
+      w.cloud = { text, etag: `e${++w.cloud.n}`, n: w.cloud.n };
+      if (!steady && r() < w.fail) throw new Error("Couldn't reach the Arca cloud");
+      return w.cloud.etag;
+    },
+    get: async () => {
+      await Promise.resolve();
+      if (!steady && r() < w.fail) throw new Error("Couldn't reach the Arca cloud");
+      return { text: w.cloud.text, etag: w.cloud.etag };
+    },
+  };
+}
+
+const opened = (w: World, which: "a" | "b"): Opened => ({ path: PATHS[which], name: which === "a" ? "emerald.sav" : "firered.sav", data: w.disk[PATHS[which]] });
+const sideOf = (f: Opened, before: Uint8Array, after: Uint8Array) => ({ name: f.name, path: f.path, before: b64(before), after: b64(after), beforeHash: hash(before), afterHash: hash(after) });
+
+const disk = (w: World) => ({
+  read: (p: string) => (w.disk[p] ? Buffer.from(w.disk[p]) : null),
+  hash: (d: Uint8Array) => hash(d),
+  write: (p: string, d: Uint8Array) => {
+    w.disk[p] = new Uint8Array(d);
+  },
+});
+
+// what the next start does with a journal that's still there, the same code the app runs
+async function recover(w: World, cloud: CloudIO) {
+  const j = w.journal;
+  if (!j) return "none";
+  if ("kind" in j.b) {
+    const cb = j.b as Extract<typeof j.b, { kind: "cloud" }>;
+    const state = stateOf(j.a, disk(w).read, disk(w).hash);
+    const undo = async () => {
+      if (stateOf(j.a, disk(w).read, disk(w).hash) !== "after") return false;
+      w.disk[j.a.path!] = new Uint8Array(Buffer.from(j.a.before, "base64"));
+      w.journal = null;
+      return true;
+    };
+    return recoverCloud(state, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took }, cloud, undo, async () => (w.journal = null));
+  }
+  const res = recoverFiles(j, disk(w));
+  if (res.result !== "stuck") w.journal = null;
+  return res.result;
+}
+
+async function check(w: World) {
+  const copy: World = { ...w, disk: { ...w.disk }, cloud: { ...w.cloud }, journal: w.journal ? JSON.parse(JSON.stringify(w.journal)) : null };
+  const how = await recover(copy, cloudFor(copy, () => 1, true));
+  if (how === "stuck") throw new Error(`a restart got stuck\n${w.log.slice(-20).join("\n")}`);
+  const found = [...tokensIn(await openSave(copy.disk[PATHS.a], "a.sav")), ...tokensIn(await openSave(copy.disk[PATHS.b], "b.sav")), ...bankTokens(readBank(copy.cloud.text))];
+  const seen = new Map<string, number>();
+  for (const t of found) seen.set(t, (seen.get(t) ?? 0) + 1);
+  const twice = [...seen].filter(([, n]) => n > 1).map(([t]) => t);
+  const missing = [...w.tokens].filter((t) => !seen.has(t));
+  if (twice.length || missing.length) throw new Error(`doubled ${twice.join(",") || "-"} missing ${missing.join(",") || "-"}\n${w.log.slice(-20).join("\n")}`);
+}
+
+async function restart(w: World, r: () => number) {
+  w.life++;
+  w.log.push("restart");
+  const how = await recover(w, cloudFor(w, r));
+  w.log.push(`  recovery: ${how}`);
+  w.seen[PATHS.a] = hash(w.disk[PATHS.a]);
+  w.seen[PATHS.b] = hash(w.disk[PATHS.b]);
+}
+
+const filled = (s: SaveFile) => s.boxes.flatMap((b, box) => b.slots.map((m, index) => (m ? { box, index } : null))).filter((x): x is Loc => !!x);
+
+async function ticks(r: () => number) {
+  for (let i = Math.floor(r() * 14); i > 0; i--) await Promise.resolve();
+}
+
+async function step(w: World, r: () => number) {
+  const roll = r();
+  // like the app, a leftover journal gets sorted out before the next trade starts
+  if (roll < 0.75 && w.journal) {
+    const how = await recover(w, cloudFor(w, r));
+    w.log.push(`sort out the last trade first: ${how}`);
+    w.seen[PATHS.a] = hash(w.disk[PATHS.a]);
+    w.seen[PATHS.b] = hash(w.disk[PATHS.b]);
+    if (w.journal) return;
+  }
+  if (roll < 0.4) {
+    const fa = opened(w, "a");
+    const fb = opened(w, "b");
+    const sa = await openSave(fa.data, fa.name);
+    const sb = await openSave(fb.data, fb.name);
+    const la = filled(sa)[Math.floor(r() * filled(sa).length)];
+    const lb = filled(sb)[Math.floor(r() * filled(sb).length)];
+    if (!la || !lb) return;
+    const p = prepare(sa, la, sb, lb);
+    if (!p.ok || commit(sa, la, sb, lb, p)) return;
+    const afterA = sa.export();
+    const afterB = sb.export();
+    w.log.push(`trade ${fa.data === afterA ? "" : sa.get(la)?.nickname} <> ${sb.get(lb)?.nickname}`);
+    const going = swapFiles(writesFor(w, r), { file: fa, side: sideOf(fa, fa.data, afterA), before: fa.data, after: afterA }, { file: fb, side: sideOf(fb, fb.data, afterB), before: fb.data, after: afterB });
+    if (r() < 0.25) {
+      going.catch(() => {});
+      await ticks(r);
+      return restart(w, r);
+    }
+    const res = await going;
+    w.log.push(`  ${res.error ?? "ok"}${res.stuck ? " (stuck)" : ""}`);
+    if (res.stuck) return restart(w, r);
+  } else if (roll < 0.75) {
+    const fa = opened(w, "a");
+    const sa = await openSave(fa.data, fa.name);
+    const etag = w.cloud.etag;
+    const bank = readBank(w.cloud.text);
+    const la = filled(sa)[Math.floor(r() * filled(sa).length)];
+    const spots = bank.boxes.flatMap((b, box) => b.slots.map((e, slot) => (e ? { box, slot } : null))).filter((x): x is { box: number; slot: number } => !!x);
+    const at = spots[Math.floor(r() * spots.length)];
+    if (!la || !at) return;
+    const p = prepareBank(sa, la, bank, at);
+    if (!p.ok || commitBank(sa, la, p)) return;
+    const after = sa.export();
+    const text = writeBank(p.bank);
+    const marks = { gave: p.bank.boxes[at.box].slots[at.slot]!.id, took: bank.boxes[at.box].slots[at.slot]!.id };
+    w.log.push(`cloud trade ${p.bank.boxes[at.box].slots[at.slot]?.portable.nickname} <> ${p.intoSave.mon.nickname}`);
+    if (r() < 0.15) {
+      const other = make(await openSave(BUILDERS.e(), "x.sav"), w, r);
+      const theirs = readBank(w.cloud.text);
+      const free = theirs.boxes.flatMap((b, box) => b.slots.map((e, slot) => (e ? null : { box, slot }))).find(Boolean)!;
+      deposit(theirs, await openSave(BUILDERS.e(), "x.sav"), other, free);
+      w.tokens.add(other.nickname);
+      w.cloud = { text: writeBank(theirs), etag: `e${++w.cloud.n}`, n: w.cloud.n };
+      w.log.push(`  another pc added ${other.nickname} meanwhile`);
+    }
+    const going = swapCloud(writesFor(w, r), cloudFor(w, r), { file: fa, side: sideOf(fa, fa.data, after), before: fa.data, after }, { number: "x", etag, text, ...marks });
+    if (r() < 0.25) {
+      going.catch(() => {});
+      await ticks(r);
+      return restart(w, r);
+    }
+    const res = await going;
+    w.log.push(`  ${res.error ?? "ok"}${res.stuck ? " (stuck)" : ""}`);
+    if (res.stuck) return restart(w, r);
+  } else if (roll < 0.85) {
+    return restart(w, r);
+  }
+}
+
+async function run(seed: number, steps: number) {
+  const r = rng(seed);
+  const w: World = { disk: {}, seen: {}, journal: null, cloud: { text: "", etag: "e0", n: 0 }, life: 0, fail: 0.15, tokens: new Set(), made: 0, log: [] };
+  for (const [which, kind] of [["a", "e"], ["b", "frlg"]] as const) {
+    const s = await openSave(BUILDERS[kind](), "x.sav");
+    for (let i = 0; i < 12; i++) {
+      const m = make(s, w, r);
+      s.set({ box: 0, index: i }, m);
+      w.tokens.add(m.nickname);
+    }
+    w.disk[PATHS[which]] = s.export();
+    w.seen[PATHS[which]] = hash(w.disk[PATHS[which]]);
+  }
+  const bank = newBank();
+  const src = await openSave(BUILDERS.e(), "x.sav");
+  for (let i = 0; i < 10; i++) {
+    const m = make(src, w, r);
+    deposit(bank, src, m, { box: 0, slot: i });
+    w.tokens.add(m.nickname);
+  }
+  w.cloud.text = writeBank(bank);
+  await check(w);
+  for (let i = 0; i < steps; i++) {
+    await step(w, r);
+    await check(w);
+  }
+}
+
+const SIZE = Number(process.env.FUZZ_RUNS ?? 1);
+const BASE = Number(process.env.FUZZ_SEED ?? 0);
+
+describe("trades never lose or double a pokemon", () => {
+  it.each(Array.from({ length: 25 * SIZE }, (_, i) => i + 1 + BASE))("run %i", (seed) => run(seed, 60), 300000);
+});

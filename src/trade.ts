@@ -60,7 +60,8 @@ export function arrive(to: SaveFile, m: Mon, partner: number): Arrival["evolved"
   if (!evo) return undefined;
   const [from, into, item] = evo;
   const form = m.form;
-  const named = m.isNicknamed;
+  // older games don't store whether it has a nickname, so anything other than the plain species name counts as one
+  const named = to.has("nicknamed") ? m.isNicknamed : !!m.nickname && m.nickname !== to.defaultName(m.species);
   to.setSpecies(m, into);
   if (form && to.formOptions(m).some(([v]) => v === form)) m.form = form;
   if (!named) m.nickname = to.defaultName(into);

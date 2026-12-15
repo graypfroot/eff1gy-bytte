@@ -41,6 +41,16 @@ describe("trade evolutions", () => {
     expect(r.p.intoB.evolved).toEqual({ from: 64, into: 65 });
   });
 
+  it("keeps a nickname through the evolution, even in games that don't store a nickname flag", async () => {
+    const r = await trade("e", (s) => {
+      const m = mon(s, 64);
+      m.nickname = s.cleanText("SPOONS", s.nickLen);
+      m.isNicknamed = true;
+      return m;
+    }, "frlg", (s) => mon(s, 25));
+    expect([r.b.species, r.b.nickname]).toEqual([65, "SPOONS"]);
+  });
+
   it("leaves it alone when it holds an everstone", async () => {
     const r = await trade("e", (s) => mon(s, 64, "Everstone"), "frlg", (s) => mon(s, 25));
     expect(r.b.species).toBe(64);

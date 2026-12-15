@@ -19,12 +19,12 @@ export interface JournalSide {
 }
 export interface Journal {
   a: JournalSide;
-  b: JournalSide | { kind: "cloud"; number: string; etag: string | null; bank: string };
+  b: JournalSide | { kind: "cloud"; number: string; etag: string | null; bank: string; gave: string; took: string } | { kind: "friend"; code: string; seat: string; done?: boolean };
 }
 export type Recovered =
   | null
   | { kind: "files"; result: "done" | "nothing" | "finished" | "stuck"; name?: string; names?: string[] }
-  | { kind: "cloud"; a: "before" | "after" | "changed" | "unknown"; entry: Journal };
+  | { kind: "cloud" | "friend"; a: "before" | "after" | "changed" | "unknown"; entry: Journal };
 
 interface Bridge {
   openSave(): Promise<Opened | null>;
@@ -34,6 +34,9 @@ interface Bridge {
   tradeEnd(): Promise<boolean>;
   tradeRecover(): Promise<Recovered>;
   tradeUndo(): Promise<boolean>;
+  tradeRedo(): Promise<boolean>;
+  tradeShelve(): Promise<boolean>;
+  tradeMark(): Promise<boolean>;
   getCloud(): Promise<string | null>;
   setCloud(number: string | null): Promise<boolean>;
   onUpdate(fn: (info: { version: string; mac?: boolean }) => void): void;
@@ -93,6 +96,9 @@ export const host = {
   tradeEnd: () => (bridge ? bridge.tradeEnd() : Promise.resolve(true)),
   tradeRecover: (): Promise<Recovered> => (bridge ? bridge.tradeRecover() : Promise.resolve(null)),
   tradeUndo: () => (bridge ? bridge.tradeUndo() : Promise.resolve(false)),
+  tradeRedo: () => (bridge ? bridge.tradeRedo() : Promise.resolve(false)),
+  tradeShelve: () => (bridge ? bridge.tradeShelve() : Promise.resolve(false)),
+  tradeMark: () => (bridge ? bridge.tradeMark() : Promise.resolve(false)),
   getCloud: async (): Promise<string | null> => (bridge ? bridge.getCloud() : localStorage.getItem(CLOUD_KEY)),
   setCloud: (number: string | null) => (bridge ? bridge.setCloud(number) : Promise.resolve((number ? localStorage.setItem(CLOUD_KEY, number) : localStorage.removeItem(CLOUD_KEY), true))),
   onUpdate: (fn: (info: { version: string; mac?: boolean }) => void) => bridge?.onUpdate(fn),
