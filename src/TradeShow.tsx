@@ -131,6 +131,28 @@ export function TradeShow({ left, right, intoLeft, intoRight, leftLabel, rightLa
   }, [stage, evolves]);
 
   const finished = stage === "done" || stage === "failed";
+  const [down, setDown] = useState(false);
+  const closing = useRef(false);
+  // the key goes down first so you see it pressed, then the screen closes
+  const close = () => {
+    if (closing.current) return;
+    closing.current = true;
+    setDown(true);
+    setTimeout(() => onClose(stage === "failed" ? error : null), 160);
+  };
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!finished) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === "Escape" || e.key === " ") {
+        e.preventDefault();
+        closeRef.current();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [finished]);
   const caption =
     stage === "failed" ? error
     : stage === "evolve" ? [intoLeft, intoRight].filter((x) => x.was).map((x) => `${x.was!.name} is evolving…`).join("  ")
@@ -149,8 +171,12 @@ export function TradeShow({ left, right, intoLeft, intoRight, leftLabel, rightLa
         <div className="show-foot">
           <div className={"caption" + (stage === "failed" ? " bad" : "") + (stage === "done" ? " good" : "")} key={stage}>{caption}</div>
           {finished && (
-            <button className={"show-close" + (stage === "failed" ? " bad" : "")} onClick={() => onClose(stage === "failed" ? error : null)}>
-              {stage === "failed" ? "Close" : "Done"}
+            <button className={"show-close" + (stage === "failed" ? " bad" : "") + (down ? " down" : "")} onClick={close}>
+              <span className="cap">
+                <i className="led" />
+                <span>{stage === "failed" ? "Close" : "Done"}</span>
+                <kbd>↵</kbd>
+              </span>
             </button>
           )}
         </div>

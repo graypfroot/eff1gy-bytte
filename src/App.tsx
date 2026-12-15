@@ -767,7 +767,7 @@ export function App() {
               void host.setCloud(null);
             }} />
           ) : mode === "friend" ? (
-            <FriendPanel room={room} view={view} busy={busy} onStart={() => void startRoom()} onJoin={(c) => void joinRoom(c)} onLeave={() => void leaveRoom()} onBack={() => {
+            <FriendPanel key={room?.code ?? "none"} room={room} view={view} busy={busy} onStart={() => void startRoom()} onJoin={(c) => void joinRoom(c)} onLeave={() => void leaveRoom()} onBack={() => {
               if (room) void friends().leave(room).catch(() => {});
               dropRoom();
               setMode("files");
