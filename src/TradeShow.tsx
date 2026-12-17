@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isStill } from "../eff1gy/src/access";
 import { Sprite } from "../eff1gy/src/components/Sprite";
+import { useModal } from "../eff1gy/src/focus";
 
 export interface Look {
   species: number;
@@ -23,8 +25,7 @@ interface Props {
 
 type Stage = "intro" | "lift" | "orb" | "fly" | "hold" | "burst" | "evolve" | "done" | "back" | "failed";
 
-const calm = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-const T = (ms: number) => (calm ? Math.min(ms, 120) : ms);
+const T = (ms: number) => (isStill() ? Math.min(ms, 120) : ms);
 
 function Sparks({ n, seed }: { n: number; seed: number }) {
   const bits = useMemo(
@@ -130,6 +131,7 @@ export function TradeShow({ left, right, intoLeft, intoRight, leftLabel, rightLa
     return () => clearInterval(tick);
   }, [stage, evolves]);
 
+  const box = useModal<HTMLDivElement>();
   const finished = stage === "done" || stage === "failed";
   const [down, setDown] = useState(false);
   const closing = useRef(false);
@@ -161,21 +163,21 @@ export function TradeShow({ left, right, intoLeft, intoRight, leftLabel, rightLa
     : "";
 
   return (
-    <div className={`show-scrim st-${stage}`}>
-      <div className="show">
+    <div className={`scrim show-scrim st-${stage}`}>
+      <div className="show" ref={box} tabIndex={-1} role="dialog" aria-modal aria-label="Trade">
         <div className="bridge" />
         <Pad side="l" look={left} label={leftLabel} stage={stage} arriving={intoLeft.now} was={intoLeft.was} />
         <Orb dir="lr" stage={stage} />
         <Orb dir="rl" stage={stage} />
         <Pad side="r" look={right} label={rightLabel} stage={stage} arriving={intoRight.now} was={intoRight.was} />
         <div className="show-foot">
-          <div className={"caption" + (stage === "failed" ? " bad" : "") + (stage === "done" ? " good" : "")} key={stage}>{caption}</div>
+          <div className="says" aria-live="assertive"><div className={"caption" + (stage === "failed" ? " bad" : "") + (stage === "done" ? " good" : "")} key={stage}>{caption}</div></div>
           {finished && (
-            <button className={"show-close" + (stage === "failed" ? " bad" : "") + (down ? " down" : "")} onClick={close}>
+            <button autoFocus className={"show-close" + (stage === "failed" ? " bad" : "") + (down ? " down" : "")} onClick={close}>
               <span className="cap">
                 <i className="led" />
                 <span>{stage === "failed" ? "Close" : "Done"}</span>
-                <kbd>↵</kbd>
+                <kbd aria-hidden>↵</kbd>
               </span>
             </button>
           )}

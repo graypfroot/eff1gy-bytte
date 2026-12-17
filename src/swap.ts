@@ -24,6 +24,8 @@ export interface Half {
 }
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// a console that dropped off mid-save. it might have written it, so undoing the other side could lose a pokemon
+const unsure = (e: unknown) => !!(e as { unsure?: boolean } | null)?.unsure;
 const STUCK = "the trade gets sorted out next time Bytte starts";
 
 // gave is the entry this trade put in the bank, took the one it took out. ids are random, so only this upload can put
@@ -74,12 +76,14 @@ export async function swapFiles(io: Writes, a: Half, b: Half): Promise<{ error: 
   try {
     await io.write(a.file, a.after);
   } catch (e) {
+    if (unsure(e)) return { error: `${said(e)} The other side wasn't touched.`, stuck: true };
     await finish(io);
     return { error: said(e) };
   }
   try {
     await io.write(b.file, b.after);
   } catch (e) {
+    if (unsure(e)) return { error: `${said(e)} ${a.file.name} already has its new Pokémon. Bytte left both alone.`, stuck: true };
     try {
       await io.write({ ...a.file, data: a.after }, a.before);
     } catch {
@@ -104,6 +108,7 @@ export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { num
   try {
     await io.write(a.file, a.after);
   } catch (e) {
+    if (unsure(e)) return { error: `${said(e)} The other side wasn't touched.`, stuck: true };
     await finish(io);
     return { error: said(e) };
   }

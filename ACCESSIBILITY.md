@@ -1,19 +1,45 @@
 # Accessibility
 
-Bytte should work for anyone with a save. It's not there yet for everyone, so this says what works and what doesn't.
+Bytte should work for anyone with a save.
 
-## What works
+## Settings
 
-- Pokémon in the boxes say what they are when a screen reader or the mouse lands on them.
-- Picking and trading is all clicks, nothing needs dragging.
-- The trade animation is cut down to almost nothing if your computer is set to reduce motion. Enter, escape or space closes it when it's done.
+Click Accessibility at the top.
 
-## What doesn't
+| Setting | What it does |
+| --- | --- |
+| Zoom | Makes everything bigger, up to 200%. `Ctrl` `+` and `Ctrl` `-` work too. |
+| Font | Easy to read is Atkinson Hyperlegible, made for low vision. Dyslexia is OpenDyslexic. |
+| High contrast | Black and white with strong edges. |
+| No animations | The trade skips straight to the result. |
+| Keep messages until I close them | Messages at the bottom stay instead of fading after a few seconds. |
 
-- Dark theme only, and the faintest text is lower contrast than it should be.
+High contrast and no animations turn on by themselves if your computer asks for them.
+
+## Keyboard
+
+Everything works without a mouse.
+
+| Keys | What they do |
+| --- | --- |
+| `Tab` | Next button or box |
+| Arrow keys | Move around a box |
+| `Page Up` / `Page Down` | Previous or next box |
+| `Enter` | Pick a Pokémon, or press a button |
+| `Enter`, `Escape` or `Space` | Close the trade when it's done |
+
+On a Mac it's `Cmd` instead of `Ctrl`.
+
+## Screen readers
+
+Every slot says who's in it. How the trade went is read out when it's done.
+
+This was checked through what Windows hands to a screen reader and with an automatic checker, not yet by someone who uses one every day. If that's you, please say how it goes.
+
+## What doesn't work yet
+
+- Dark theme only.
 - English only.
-
-None of this has been tested with a screen reader or other assistive tech yet.
 
 ## Something in your way?
 

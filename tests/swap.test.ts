@@ -3,7 +3,7 @@ import { openSave, type SaveFile } from "../eff1gy/src/lib";
 import { BUILDERS } from "../eff1gy/tests/all-fixtures";
 import { deposit, newBank, readBank, writeBank, type Bank } from "../src/bank";
 import { Conflict } from "../src/cloud";
-import { recoverCloud, swapCloud, type CloudIO, type Writes } from "../src/swap";
+import { recoverCloud, swapCloud, swapFiles, type CloudIO, type Writes } from "../src/swap";
 import { commitBank, prepareBank } from "../src/trade";
 
 const loc = { box: 0, index: 0 };
@@ -129,5 +129,52 @@ describe("trade receipts", () => {
     expect(await recoverCloud("after", marks, { ...base, landed: async () => null }, async () => true, c.io.end)).toBe("stuck");
     expect(c.w.ended).toBe(false);
     expect(await recoverCloud("after", marks, { ...base, landed: async () => Promise.reject(new Error("offline")) }, async () => true, c.io.end)).toBe("later");
+  });
+});
+
+describe("a console that drops off while it saves", () => {
+  const unsure = () => Object.assign(new Error("The connection dropped while saving."), { unsure: true });
+  const one = new Uint8Array([1]), two = new Uint8Array([2]);
+  const half = (name: string) => ({ file: { path: "", name, data: one }, side: {} as never, before: one, after: two });
+  const run = async (fails: Record<string, () => Error>) => {
+    const disk: Record<string, Uint8Array> = { a: one, b: one };
+    let ended = false;
+    const io: Writes = {
+      begin: async () => {},
+      end: async () => void (ended = true),
+      write: async (f, bytes) => {
+        if (fails[f.name]) throw fails[f.name]();
+        disk[f.name] = bytes;
+      },
+    };
+    return { out: await swapFiles(io, half("a"), half("b")), disk, ended };
+  };
+
+  it("doesn't undo the other side when the second one might have landed", async () => {
+    const r = await run({ b: unsure });
+    expect(r.disk.a).toBe(two);
+    expect([r.out.stuck, r.ended]).toEqual([true, false]);
+    expect(r.out.error).toContain("left both alone");
+  });
+
+  it("stops before the other side when the first one might have landed", async () => {
+    const r = await run({ a: unsure });
+    expect(r.disk.b).toBe(one);
+    expect([r.out.stuck, r.ended]).toEqual([true, false]);
+  });
+
+  it("still puts the first one back after a plain no", async () => {
+    const r = await run({ b: () => new Error("The console said: nothing was written") });
+    expect(r.disk.a).toBe(one);
+    expect([r.out.stuck, r.ended]).toEqual([undefined, true]);
+  });
+
+  it("leaves the bank alone when the save might have landed", async () => {
+    const { w, io, half: h, up } = await setup();
+    const was = w.cloud;
+    let uploads = 0;
+    const cloud: CloudIO = { put: async () => { uploads++; return "2"; }, get: async () => ({ text: w.cloud, etag: "1" }) };
+    const out = await swapCloud({ ...io, write: async () => { throw unsure(); } }, cloud, h, up);
+    expect([out.stuck, uploads, w.ended, w.cloud === was]).toEqual([true, 0, false, true]);
   });
 });

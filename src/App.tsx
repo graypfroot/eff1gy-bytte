@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openSave, PARTY, type Loc, type Mon, type SaveFile } from "../eff1gy/src/lib";
+import { readingTime, useAccess, useZoomKeys } from "../eff1gy/src/access";
+import { AccessDialog } from "../eff1gy/src/components/Access";
+import { Modal } from "../eff1gy/src/components/Dialog";
 import { Icon } from "../eff1gy/src/components/Icon";
+import { SlotGrid } from "../eff1gy/src/components/SlotGrid";
+import { Toasts } from "../eff1gy/src/components/Toasts";
 import { Sprite } from "../eff1gy/src/components/Sprite";
-import { formName } from "../eff1gy/src/components/Storage";
+import { formName, slotName } from "../eff1gy/src/components/Storage";
 import type { LinkTarget } from "../eff1gy/src/components/ConsoleSaves";
 import { deposit, newBank, readBank, writeBank, type Bank, type Entry, type Spot } from "./bank";
 import { cleanCode, friends, Gone, Late, type Room, type RoomView } from "./friend";
@@ -36,7 +41,7 @@ async function writeSide(file: Opened, bytes: Uint8Array) {
   try {
     await writeOne(file, bytes);
   } catch (e) {
-    throw new Error(`Couldn't write ${file.name}: ${said(e).replace(/\.$/, "")}.`);
+    throw Object.assign(new Error(`Couldn't write ${file.name}: ${said(e).replace(/\.$/, "")}.`), { unsure: !!(e as { unsure?: boolean }).unsure });
   }
 }
 
@@ -79,7 +84,7 @@ function SavePanel({ side, right, pick, locked, onPick, onOpen, onFriend }: { si
   }, [side]);
   if (!side) {
     return (
-      <section className={"side" + (right ? " right" : "")}>
+      <section className={"side" + (right ? " right" : "")} aria-label={right ? "Second save" : "First save"}>
         <div className="empty-side">
           <button className="btn primary" onClick={onOpen}><Icon name="folder" size={15} /> Open a save</button>
           {onFriend && <button className="btn" onClick={onFriend}>Trade with a friend</button>}
@@ -90,7 +95,7 @@ function SavePanel({ side, right, pick, locked, onPick, onOpen, onFriend }: { si
   const s = side.save;
   const locs: Loc[] = party ? s.party.map((_, i) => ({ box: PARTY, index: i })) : s.boxes[box].slots.map((_, i) => ({ box, index: i }));
   return (
-    <section className={"side" + (right ? " right" : "")}>
+    <section className={"side" + (right ? " right" : "")} aria-label={right ? "Second save" : "First save"}>
       <div className="panel-head">
         <div className="who">
           <b title={side.file.name}>{side.file.name}</b>
@@ -99,20 +104,22 @@ function SavePanel({ side, right, pick, locked, onPick, onOpen, onFriend }: { si
         <button className="btn ghost sm" disabled={locked} onClick={onOpen}>Change</button>
       </div>
       <div className="panel-head">
-        <button className={"btn sm party-toggle" + (party ? " on" : "")} onClick={() => setParty(!party)}>Party</button>
+        <button className={"btn sm party-toggle" + (party ? " on" : "")} aria-pressed={party} onClick={() => setParty(!party)}>Party</button>
         {!party && <BoxNav label={s.boxes[box].name?.trim() || `Box ${box + 1}`} at={box} total={s.boxes.length} go={setBox} />}
       </div>
-      <div className="grid" style={{ "--cols": party ? 3 : s.boxes[box].slots.length > 20 ? 6 : 4 } as React.CSSProperties}>
-        {locs.map((loc) => {
+      <SlotGrid label={party ? "Party" : s.boxes[box].name?.trim() || `Box ${box + 1}`} cols={party ? 3 : s.boxes[box].slots.length > 20 ? 6 : 4} size={locs.length}
+        onTurn={party ? undefined : (d) => setBox((b) => (b + d + s.boxes.length) % s.boxes.length)}
+        slot={(i, spot) => {
+          const loc = locs[i];
           const m = s.get(loc);
           const on = !!pick && pick.box === loc.box && pick.index === loc.index;
           return (
-            <button key={`${loc.box}-${loc.index}`} title={m ? nameOf(s, m) : undefined} disabled={!m || m.bad || locked} className={"slot" + (m ? " filled" : "") + (on ? " sel" : "")} onClick={() => onPick(on ? null : loc)}>
+            <button key={i} {...spot} aria-selected={on} aria-label={slotName(s, m)} title={m ? nameOf(s, m) : undefined} aria-disabled={!m || m.bad || locked} className={"slot" + (m ? " filled" : "") + (on ? " sel" : "")}
+              onClick={() => m && !m.bad && !locked && onPick(on ? null : loc)}>
               {m && <Sprite species={m.species} form={formName(s, m)} shiny={s.isShiny(m)} egg={m.isEgg} bad={m.bad} />}
             </button>
           );
-        })}
-      </div>
+        }} />
     </section>
   );
 }
@@ -122,7 +129,7 @@ function BankPanel({ bank, pick, onPick, onLeave }: { bank: CloudBank; pick: Spo
   const b = bank.bank.boxes[box];
   const total = bank.bank.boxes.reduce((n, x) => n + x.slots.filter(Boolean).length, 0);
   return (
-    <section className="side right cloud">
+    <section className="side right cloud" aria-label="Arca Cloud">
       <div className="panel-head">
         <div className="who">
           <b>Arca Cloud</b>
@@ -134,16 +141,17 @@ function BankPanel({ bank, pick, onPick, onLeave }: { bank: CloudBank; pick: Spo
         <span />
         <BoxNav label={b.name} at={box} total={bank.bank.boxes.length} go={setBox} />
       </div>
-      <div className="grid" style={{ "--cols": 6 } as React.CSSProperties}>
-        {b.slots.map((e, i) => {
+      <SlotGrid label={b.name} cols={6} size={b.slots.length} onTurn={(d) => setBox((x) => (x + d + bank.bank.boxes.length) % bank.bank.boxes.length)}
+        slot={(i, spot) => {
+          const e = b.slots[i];
           const on = !!pick && pick.box === box && pick.slot === i;
           return (
-            <button key={i} disabled={!e} title={e ? `${e.portable.name} · Lv. ${e.portable.level} · from ${e.game}` : undefined} className={"slot" + (e ? " filled" : "") + (on ? " sel" : "")} onClick={() => onPick(on ? null : { box, slot: i })}>
+            <button key={i} {...spot} aria-selected={on} aria-disabled={!e} aria-label={e ? `${e.portable.name}, level ${e.portable.level}${e.portable.shiny ? ", Shiny" : ""}, from ${e.game}` : "Empty"} title={e ? `${e.portable.name} · Lv. ${e.portable.level} · from ${e.game}` : undefined}
+              className={"slot" + (e ? " filled" : "") + (on ? " sel" : "")} onClick={() => e && onPick(on ? null : { box, slot: i })}>
               {e && <Sprite species={e.portable.species} form={e.portable.formLabel} shiny={e.portable.shiny} egg={e.egg} />}
             </button>
           );
-        })}
-      </div>
+        }} />
     </section>
   );
 }
@@ -161,7 +169,7 @@ function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { r
   if (!room) {
     const code = cleanCode(text);
     return (
-      <section className="side right friend">
+      <section className="side right friend" aria-label="Trade with a friend">
         <div className="panel-head">
           <div className="who"><b>Trade with a friend</b></div>
           <button className="btn ghost sm" onClick={onBack}>Back</button>
@@ -170,7 +178,7 @@ function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { r
           <button className="btn primary" disabled={busy} onClick={onStart}>Start a trade</button>
           <div className="or"><span>or join one</span></div>
           <div className="join">
-            <input className="field code-field" value={text} maxLength={8} spellCheck={false} placeholder="Code" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && code && onJoin(code)} />
+            <input className="field code-field" value={text} maxLength={8} spellCheck={false} placeholder="Code" aria-label="Code" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && code && onJoin(code)} />
             <button className="btn" disabled={busy || !code} onClick={() => code && onJoin(code)}>Join</button>
           </div>
         </div>
@@ -181,15 +189,15 @@ function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { r
   const p = e?.portable;
   const status = !view?.partner ? "Waiting for your friend to join" : !e ? "Your friend is picking" : view.confirmed.them ? "Your friend said yes" : "Your friend picked";
   return (
-    <section className="side right friend">
+    <section className="side right friend" aria-label="Trade with a friend">
       <div className="panel-head">
         <div className="who">
           <b>Trade code</b>
-          <span>{status}</span>
+          <span role="status">{status}</span>
         </div>
         <button className="btn ghost sm" disabled={busy} onClick={onLeave}>Leave</button>
       </div>
-      <button className="code-box" title="Copy" onClick={() => void navigator.clipboard.writeText(room.code).then(() => {
+      <button className="code-box" title="Copy" aria-label={`${room.code}, ${copied ? "Copied" : "Copy"}`} onClick={() => void navigator.clipboard.writeText(room.code).then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
       })}>
@@ -201,7 +209,7 @@ function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { r
           <div className="offer-top">
             <div className="pic"><Sprite species={p.species} form={p.formLabel} shiny={p.shiny} egg={e.egg} /></div>
             <div className="who">
-              <b>{e.egg ? "Egg" : p.defaultName ? p.name : `${p.nickname} (${p.name})`}{p.shiny ? " ★" : ""}</b>
+              <b>{e.egg ? "Egg" : p.defaultName ? p.name : `${p.nickname} (${p.name})`}{p.shiny && <span role="img" aria-label="Shiny"> ★</span>}</b>
               <span>Lv. {p.level} · {e.game}</span>
             </div>
           </div>
@@ -259,19 +267,17 @@ function CloudSignIn({ start, onDone, onClose }: { start: string; onDone: (bank:
     }
   };
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog cloud-dialog">
-        <h2>Use Arca Cloud</h2>
-        <p className="muted">Your Arca number</p>
-        <input className="field" value={text} autoFocus spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void go()} />
-        <label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember it on this PC</label>
-        {error && <p className="muted" style={{ color: "var(--bad)" }}>{error}</p>}
-        <div className="row">
-          <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy || !text.trim()} onClick={() => void go()}>{busy ? "Opening…" : "Open my bank"}</button>
-        </div>
+    <Modal label="Use Arca Cloud" onClose={onClose} className="dialog cloud-dialog">
+      <h2>Use Arca Cloud</h2>
+      <p className="muted" aria-hidden>Your Arca number</p>
+      <input className="field" aria-label="Your Arca number" value={text} autoFocus spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void go()} />
+      <label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember it on this PC</label>
+      {error && <p className="muted" role="alert" style={{ color: "var(--bad)" }}>{error}</p>}
+      <div className="row">
+        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy || !text.trim()} onClick={() => void go()}>{busy ? "Opening…" : "Open my bank"}</button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -279,7 +285,7 @@ const UPLOAD = "M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3";
 const CLOUD = "M7 18a5 5 0 01-.5-9.97A6 6 0 0118 9a4.5 4.5 0 01-.5 9z";
 const SWAP = "M7 7h12l-3-3M17 17H5l3 3";
 const glyph = (d: string) => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
 );
 
 interface Showing {
@@ -308,12 +314,16 @@ export function App() {
   const [opening, setOpening] = useState<Which | null>(null);
   const [signIn, setSignIn] = useState<string | null>(null);
   const [showing, setShowing] = useState<Showing | null>(null);
-  const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string; err?: boolean } | null>(null);
+  const [access, setAccess] = useState(false);
+  useAccess();
+  useZoomKeys();
   const [update, setUpdate] = useState<{ version: string; mac?: boolean } | null>(null);
 
   const say = useCallback((text: string, err = false) => {
-    setToast({ text, err });
-    setTimeout(() => setToast((t) => (t?.text === text ? null : t)), err ? 6000 : 3000);
+    setToast({ id: Date.now(), text, err });
+    const ms = readingTime(text, err ? 6000 : 3000);
+    if (ms < Infinity) setTimeout(() => setToast((t) => (t?.text === text ? null : t)), ms);
   }, []);
 
   useEffect(() => host.onUpdate(setUpdate), []);
@@ -707,8 +717,9 @@ export function App() {
     <div className="bytte">
       <header className="bytte-top">
         <img className="bytte-logo" src={logo} alt="" />
-        <b>Bytte</b>
+        {mode === "start" ? <b>Bytte</b> : <h1>Bytte</h1>}
         <span className="grow" />
+        <button className="btn ghost" onClick={() => setAccess(true)}>Accessibility</button>
         {mode !== "start" && !waiting && (
           <button className="btn ghost" onClick={() => {
             if (room) void friends().leave(room).catch(() => {});
@@ -757,7 +768,7 @@ export function App() {
       ) : (
         <main className="trade">
           <SavePanel side={a} pick={pickA} locked={waiting} onPick={setPickA} onOpen={() => setOpening("a")} />
-          <div className="middle">
+          <div className="middle" role="group" aria-label="Trade">
             <PickCard look={lookA} from={a ? a.save.game : mode === "friend" ? "Your save" : "First save"} {...noteFor("a")} />
             {waiting ? (
               <div className="waiting">
@@ -768,7 +779,7 @@ export function App() {
               <button className="btn primary trade-btn" disabled={!ready || (mode === "friend" && sent?.key !== keyOf(pickA))} onClick={() => void doTrade()}>{glyph(SWAP)}Trade</button>
             )}
             <PickCard look={lookB} from={mode === "cloud" ? "Arca Cloud" : mode === "friend" ? (view?.theirs ? view.theirs.game : "Your friend") : b ? b.save.game : "Second save"} {...noteFor("b")} />
-            {why && <div className="why">{why}</div>}
+            <div className="why" role="status">{why}</div>
           </div>
           {mode === "cloud" && bank ? (
             <BankPanel bank={bank} pick={pickBank} onPick={setPickBank} onLeave={() => {
@@ -820,14 +831,8 @@ export function App() {
         if (error) say(error, true);
       }} />}
 
-      {toast && (
-        <div className="toasts">
-          <div className={"toast" + (toast.err ? " err" : "")}>
-            <Icon name={toast.err ? "alert" : "check"} size={15} />
-            <span>{toast.text}</span>
-          </div>
-        </div>
-      )}
+      {access && <AccessDialog onClose={() => setAccess(false)} />}
+      <Toasts list={toast ? [toast] : []} onDrop={() => setToast(null)} />
     </div>
   );
 }
