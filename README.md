@@ -56,6 +56,7 @@ open your save, then hit trade with a friend on the empty side. one of you start
 
 - [eff1gy](https://github.com/graypfroot/eff1gy) is the save editor all of this is built on
 - [eff1gy arca](https://github.com/graypfroot/eff1gy-arca) is the bank. bytte trades with it through the cloud
+- [eff1gy samle](https://github.com/graypfroot/eff1gy-samle) shows your whole living dex across every save, and which ones you still need to trade for
 
 ## running it
 
