@@ -6,6 +6,7 @@ const { stateOf, recoverFiles } = require("./journal.cjs");
 const path = require("node:path");
 const link = require("../eff1gy/electron/link.cjs");
 const { answerInstalls } = require("../eff1gy/electron/install.cjs");
+const { makeUpdates } = require("../eff1gy/electron/updates.cjs");
 const { findSaves } = require("../eff1gy/electron/emulators.cjs");
 
 const DEV = process.argv.includes("--dev");
@@ -159,32 +160,7 @@ ipcMain.handle("cloud:set", (_e, number) => {
   return true;
 });
 
-let updater = null;
-let ready = null;
-// windows and linux update in the background and swap in when you hit restart, mac just gets told
-function setupUpdater() {
-  if (!app.isPackaged) return;
-  try {
-    updater = require("electron-updater").autoUpdater;
-  } catch {
-    return;
-  }
-  updater.autoDownload = process.platform !== "darwin";
-  updater.autoInstallOnAppQuit = true;
-  updater.on("update-available", (i) => process.platform === "darwin" && win?.webContents.send("update", { version: i.version, mac: true }));
-  updater.on("update-downloaded", (i) => {
-    ready = i.version;
-    win?.webContents.send("update", { version: i.version });
-  });
-  updater.on("error", () => {});
-  const check = () => updater.checkForUpdates().catch(() => {});
-  check();
-  setInterval(check, 4 * 60 * 60 * 1000);
-}
-
-ipcMain.handle("update:install", () => {
-  if (ready && updater) updater.quitAndInstall(true, true);
-});
+const updates = makeUpdates({ app, ipcMain, shell, send: (channel, value) => win && !win.isDestroyed() && win.webContents.send(channel, value), macDownload: "https://github.com/graypfroot/eff1gy-bytte/releases/latest/download/Bytte-mac.dmg" });
 
 function open() {
   win = new BrowserWindow({
@@ -228,7 +204,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.whenReady().then(() => {
     open();
-    setupUpdater();
+    updates.start();
   });
 }
 app.on("window-all-closed", () => app.quit());

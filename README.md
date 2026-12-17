@@ -15,7 +15,7 @@ this is for everyone who can't just hand a link cable to a friend anymore. emula
 | ubuntu, debian, mint, pop!_os | [Bytte-ubuntu.deb](https://github.com/graypfroot/eff1gy-bytte/releases/latest/download/Bytte-ubuntu.deb) |
 | any other linux | [Bytte-linux.AppImage](https://github.com/graypfroot/eff1gy-bytte/releases/latest/download/Bytte-linux.AppImage) |
 
-windows and linux update themselves, bytte shows a restart button when a new one's ready. mac just tells you there's a new version and links you here. the mac app isn't signed by apple, so the first time, right-click it and pick open.
+windows and linux update themselves, bytte shows a restart button when a new one's ready. mac just tells you there's a new version and links you here. to check right now, it's in about at the top. the mac app isn't signed by apple, so the first time, right-click it and pick open.
 
 > **Not for competitive play.** Eff1gy does not approve of cheating in competitive games. Do not use genned pokemon in competitive play.
 

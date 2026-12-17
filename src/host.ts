@@ -1,3 +1,4 @@
+import type { UpdateStatus } from "../eff1gy/src/desktop";
 import type { LinkTarget } from "../eff1gy/src/components/ConsoleSaves";
 import { desktop } from "../eff1gy/src/desktop";
 import { links } from "../eff1gy/src/lib/link";
@@ -40,8 +41,11 @@ interface Bridge {
   tradeMark(): Promise<boolean>;
   getCloud(): Promise<string | null>;
   setCloud(number: string | null): Promise<boolean>;
-  onUpdate(fn: (info: { version: string; mac?: boolean }) => void): void;
+  onUpdate(fn: (s: UpdateStatus) => void): void;
   installUpdate(): Promise<void>;
+  checkUpdates(): Promise<UpdateStatus>;
+  updateState(): Promise<UpdateStatus>;
+  version(): Promise<string>;
 }
 
 const bridge = (window as unknown as { bytte?: Bridge }).bytte;
@@ -102,6 +106,9 @@ export const host = {
   tradeMark: () => (bridge ? bridge.tradeMark() : Promise.resolve(false)),
   getCloud: async (): Promise<string | null> => (bridge ? bridge.getCloud() : localStorage.getItem(CLOUD_KEY)),
   setCloud: (number: string | null) => (bridge ? bridge.setCloud(number) : Promise.resolve((number ? localStorage.setItem(CLOUD_KEY, number) : localStorage.removeItem(CLOUD_KEY), true))),
-  onUpdate: (fn: (info: { version: string; mac?: boolean }) => void) => bridge?.onUpdate(fn),
+  onUpdate: (fn: (s: UpdateStatus) => void) => bridge?.onUpdate(fn),
+  checkUpdates: async (): Promise<UpdateStatus> => (bridge ? bridge.checkUpdates() : { state: "unavailable" }),
+  updateState: async (): Promise<UpdateStatus> => (bridge ? bridge.updateState() : { state: "unavailable" }),
+  version: async () => (bridge ? bridge.version() : ""),
   installUpdate: () => bridge?.installUpdate(),
 };

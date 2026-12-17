@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openSave, PARTY, type Loc, type Mon, type SaveFile } from "../eff1gy/src/lib";
 import { readingTime, useAccess, useZoomKeys } from "../eff1gy/src/access";
 import { AccessDialog } from "../eff1gy/src/components/Access";
+import { AppAbout } from "../eff1gy/src/components/Updates";
+import type { UpdateStatus } from "../eff1gy/src/desktop";
 import { Modal } from "../eff1gy/src/components/Dialog";
 import { Icon } from "../eff1gy/src/components/Icon";
 import { SlotGrid } from "../eff1gy/src/components/SlotGrid";
@@ -318,7 +320,9 @@ export function App() {
   const [access, setAccess] = useState(false);
   useAccess();
   useZoomKeys();
-  const [update, setUpdate] = useState<{ version: string; mac?: boolean } | null>(null);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [about, setAbout] = useState(false);
+  const [version, setVersion] = useState("");
 
   const say = useCallback((text: string, err = false) => {
     setToast({ id: Date.now(), text, err });
@@ -326,7 +330,11 @@ export function App() {
     if (ms < Infinity) setTimeout(() => setToast((t) => (t?.text === text ? null : t)), ms);
   }, []);
 
-  useEffect(() => host.onUpdate(setUpdate), []);
+  useEffect(() => {
+    host.onUpdate(setUpdate);
+    void host.updateState().then(setUpdate);
+    void host.version().then(setVersion);
+  }, []);
 
   // a trade that got cut off, or whose journal never got cleared, gets finished or put back before anything else.
   // clear is false when it couldn't be sorted out, touched is true when a save on disk changed
@@ -719,6 +727,7 @@ export function App() {
         <img className="bytte-logo" src={logo} alt="" />
         {mode === "start" ? <b>Bytte</b> : <h1>Bytte</h1>}
         <span className="grow" />
+        <button className="btn ghost" onClick={() => setAbout(true)}>About</button>
         <button className="btn ghost" onClick={() => setAccess(true)}>Accessibility</button>
         {mode !== "start" && !waiting && (
           <button className="btn ghost" onClick={() => {
@@ -735,10 +744,10 @@ export function App() {
         )}
       </header>
 
-      {update && (
+      {update && (update.state === "ready" || update.state === "available") && (
         <div className="bytte-update">
           <span>Bytte {update.version} is out.</span>
-          {update.mac ? (
+          {update.state === "available" ? (
             <a href="https://github.com/graypfroot/eff1gy-bytte/releases/latest" target="_blank" rel="noreferrer">Get it</a>
           ) : (
             <button className="btn sm primary" onClick={() => void host.installUpdate()}>Restart</button>
@@ -832,6 +841,12 @@ export function App() {
       }} />}
 
       {access && <AccessDialog onClose={() => setAccess(false)} />}
+      {about && (
+        <AppAbout name="Eff1gy Bytte" logo={logo} version={version} status={update} repo="eff1gy-bytte" onClose={() => setAbout(false)}
+          onCheck={() => void host.checkUpdates().then(setUpdate)} onInstall={() => void host.installUpdate()}>
+          <p>Trades between saves, your Arca bank and friends. Bob's Burgers is © Fox.</p>
+        </AppAbout>
+      )}
       <Toasts list={toast ? [toast] : []} onDrop={() => setToast(null)} />
     </div>
   );
