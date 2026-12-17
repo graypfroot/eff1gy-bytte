@@ -1,0 +1,10 @@
+name: Idea
+description: Something you want Bytte to do
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should Bytte do?
+    validations:
+      required: true

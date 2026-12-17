@@ -1,0 +1,40 @@
+name: Something's wrong
+description: Bytte broke, or did something it shouldn't have
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Bytte did instead. Never post your Arca number.
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Games on both sides
+      placeholder: Emerald and Platinum, or a save and my Arca bank
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where did it go wrong?
+      options:
+        - Between two saves
+        - With my Arca bank
+        - With a friend
+        - Something else
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where are you running it?
+      options:
+        - Windows
+        - Mac
+        - Linux
+  - type: input
+    id: version
+    attributes:
+      label: Bytte version
+  - type: markdown
+    attributes:
+      value: If it's about a specific save, attaching the save file (zip it first) makes it way easier to fix.
