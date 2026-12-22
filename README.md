@@ -49,7 +49,7 @@ open your save, then hit trade with a friend on the empty side. one of you start
 - nothing moves until you both say yes. if either of you changes your pick, both yeses get wiped and you look again
 - the swap happens on the server all at once, so either you both get the other one's pokemon or neither of you does
 - the server only takes real pokemon, checked with eff1gy's code the same way arca's cloud checks banks
-- rooms only live in the server's memory. they're gone 15 minutes after nobody's touching them, or right after you both have your pokemon. nothing gets saved and there's no account
+- rooms only live in the server's memory. they're gone 15 minutes after nobody's touching them, or right after you both have your pokemon. nothing gets saved except the day's count of trades going up by one, and there's no account
 - if bytte gets cut off after you both said yes, it writes your friend's pokemon in the next time it starts
 
 ## the other apps
