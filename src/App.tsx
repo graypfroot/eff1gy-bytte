@@ -178,7 +178,7 @@ function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { r
         </div>
         <div className="friend-start">
           <button className="btn primary" disabled={busy} onClick={onStart}>Start a trade</button>
-          <div className="or"><span>or join one</span></div>
+          <div className="or"><span>or</span></div>
           <div className="join">
             <input className="field code-field" value={text} maxLength={8} spellCheck={false} placeholder="Code" aria-label="Code" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && code && onJoin(code)} />
             <button className="btn" disabled={busy || !code} onClick={() => code && onJoin(code)}>Join</button>
@@ -189,7 +189,7 @@ function FriendPanel({ room, view, busy, onStart, onJoin, onLeave, onBack }: { r
   }
   const e = view?.theirs ?? null;
   const p = e?.portable;
-  const status = !view?.partner ? "Waiting for your friend to join" : !e ? "Your friend is picking" : view.confirmed.them ? "Your friend said yes" : "Your friend picked";
+  const status = !view?.partner ? "Waiting for your friend" : !e ? "Your friend is picking" : view.confirmed.them ? "Your friend said yes" : "Your friend picked";
   return (
     <section className="side right friend" aria-label="Trade with a friend">
       <div className="panel-head">
@@ -251,7 +251,7 @@ function CloudSignIn({ start, onDone, onClose }: { start: string; onDone: (bank:
   const [error, setError] = useState("");
   const go = async () => {
     const number = normalize(text);
-    if (!number) return setError("That isn't an Arca number. It's 24 letters and numbers, dashes don't matter.");
+    if (!number) return setError("That isn't an Arca number");
     setBusy(true);
     setError("");
     try {
@@ -342,8 +342,8 @@ export function App() {
     const r = await host.tradeRecover();
     if (!r) return { clear: true, touched: false };
     if (r.kind === "files") {
-      if (r.result === "finished") say(`A trade got cut off before. Bytte finished it, ${r.name} is up to date now.`);
-      if (r.result === "stuck") say(`A trade got cut off before and ${r.names?.filter(Boolean).join(" or ")} changed since, so Bytte left both alone. Backups are in Bytte's save-backups folder.`, true);
+      if (r.result === "finished") say(`Finished a cut-off trade, ${r.name} is up to date`);
+      if (r.result === "stuck") say(`Skipped a cut-off trade, ${r.names?.filter(Boolean).join(" or ")} changed since. Backups are in save-backups`, true);
       return { clear: true, touched: r.result === "finished" };
     }
     const j = r.entry;
@@ -357,7 +357,7 @@ export function App() {
       }
       if (r.a !== "before") {
         await host.tradeShelve();
-        say(`A trade with a friend got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
+        say(`Skipped a cut-off trade, ${j.a.name} changed since. Backups are in save-backups`, true);
         return { clear: true, touched: false };
       }
       let done = !!fb.done;
@@ -367,7 +367,7 @@ export function App() {
         } catch (e) {
           if (e instanceof Late) done = true;
           else if (!(e instanceof Gone)) {
-            say("A trade with a friend got cut off and the trade server can't be reached right now. Bytte tries again in a bit.", true);
+            say("Can't reach the trade server to finish a cut-off trade, trying again soon", true);
             return { clear: false, touched: false };
           }
         }
@@ -375,19 +375,19 @@ export function App() {
       if (done) {
         await host.tradeRedo();
         void friends().got(room).catch(() => {});
-        say(`A trade with a friend got cut off. Bytte finished it, ${j.a.name} has your friend's Pokémon now.`);
+        say(`Finished a cut-off trade, ${j.a.name} has your friend's Pokémon`);
       }
       await host.tradeEnd();
       return { clear: true, touched: done };
     }
     const cb = j.b as Extract<typeof j.b, { kind: "cloud" }>;
     const how = await recoverCloud(r.a, { etag: cb.etag, text: cb.bank, gave: cb.gave, took: cb.took, receipt: cb.receipt }, cloudIO(await keysFor(cb.number)), () => host.tradeUndo(), () => host.tradeEnd());
-    if (how === "undone") say(`A trade with your Arca bank got cut off and couldn't finish, so ${j.a.name} was put back how it was.`);
-    if (how === "later") say("A trade with your Arca bank got cut off and the cloud can't be reached right now. Bytte tries again in a bit.", true);
+    if (how === "undone") say(`A cut-off Arca trade couldn't finish, ${j.a.name} was put back`);
+    if (how === "later") say("Can't reach the cloud to finish a cut-off trade, trying again soon", true);
     if (how === "stuck") {
       await host.tradeShelve();
-      if (r.a === "after") say(`A trade with your Arca bank got cut off and the bank changed on another PC since, so Bytte can't tell if it went through. Check ${j.a.name} and your bank before trading again. Both versions of the save are in Bytte's save-backups folder.`, true);
-      else say(`A trade with your Arca bank got cut off and ${j.a.name} changed since, so Bytte left it alone. Backups are in Bytte's save-backups folder.`, true);
+      if (r.a === "after") say(`Can't tell if a cut-off Arca trade went through. Check ${j.a.name} and your bank. Backups are in save-backups`, true);
+      else say(`Skipped a cut-off trade, ${j.a.name} changed since. Backups are in save-backups`, true);
     }
     return { clear: how !== "later", touched: how === "undone" };
   }, [say]);
@@ -402,7 +402,7 @@ export function App() {
       if (!got) return;
       const other = which === "a" ? b : a;
       if (other && ((got.path && got.path === other.file.path) || (got.link && other.file.link && got.link.id === other.file.link.id && got.link.host === other.file.link.host))) {
-        return say("That's the save on the other side. Pick a different one.", true);
+        return say("That save is already on the other side", true);
       }
       const save = await openSave(got.data, got.name);
       if (which === "a") {
@@ -480,7 +480,7 @@ export function App() {
         // gone while we said yes means they backed out first, the trade never happened
         if (waiting) await host.tradeEnd();
         dropRoom();
-        say(waiting ? "Your friend left before saying yes. Nothing changed." : "Your friend left the trade.", true);
+        say(waiting ? "Your friend left, nothing changed" : "Your friend left", true);
       });
     void tick();
     const t = setInterval(tick, 1500);
@@ -554,7 +554,7 @@ export function App() {
       setB(null);
       setPickA(null);
       setPickB(null);
-      return say("Bytte finished an older trade on these saves first. Open them again to pick up the change.", true);
+      return say("Finished an older trade on these saves, open them again", true);
     }
     if (mode === "files" && b && pickB && "intoA" in preview) {
       const beforeA = a.file.data;
@@ -601,7 +601,7 @@ export function App() {
       return;
     }
     if (mode === "friend" && room && view?.theirs && view.theirsSum && "intoSave" in preview) {
-      if (sent?.key !== keyOf(pickA)) return say("Still sending your Pokémon to your friend, try again in a second.", true);
+      if (sent?.key !== keyOf(pickA)) return say("Still sending, try again in a second", true);
       const theirs = view.theirs;
       const beforeA = a.file.data;
       const left = lookOf(a.save, a.save.get(pickA)!);
@@ -631,7 +631,7 @@ export function App() {
             void friends().got(room).catch(() => {});
             return null;
           } catch (e) {
-            return `${said(e)} Your friend's Pokémon is safe, Bytte writes it in next time it starts.`;
+            return `${said(e)} Bytte writes it in next time it starts.`;
           } finally {
             host.setDirty(false);
           }
@@ -765,11 +765,11 @@ export function App() {
             <div className="start-cards">
               <button className="start-card" onClick={startFiles}>
                 <span className="glyph">{glyph(UPLOAD)}</span>
-                <span className="words"><b>Upload save file</b><span>Trade between two saves</span></span>
+                <span className="words"><b>Upload save file</b></span>
               </button>
               <button className="start-card" onClick={() => void startCloud()}>
                 <span className="glyph">{glyph(CLOUD)}</span>
-                <span className="words"><b>Use Arca Cloud</b><span>Trade with your Arca bank</span></span>
+                <span className="words"><b>Use Arca Cloud</b></span>
               </button>
             </div>
           </div>
@@ -844,7 +844,7 @@ export function App() {
       {about && (
         <AppAbout name="Eff1gy Bytte" logo={logo} version={version} status={update} repo="eff1gy-bytte" onClose={() => setAbout(false)}
           onCheck={() => void host.checkUpdates().then(setUpdate)} onInstall={() => void host.installUpdate()}>
-          <p>Trades between saves, your Arca bank and friends. Bob's Burgers is © Fox.</p>
+          <p>Bob's Burgers is © Fox.</p>
         </AppAbout>
       )}
       <Toasts list={toast ? [toast] : []} onDrop={() => setToast(null)} />

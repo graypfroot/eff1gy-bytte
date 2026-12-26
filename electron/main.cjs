@@ -1,4 +1,5 @@
-const { app, BrowserWindow, dialog, ipcMain, net, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, net, shell, systemPreferences } = require("electron");
+
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { makeSaves, keep, writeSafe } = require("./saves.cjs");
@@ -26,6 +27,12 @@ function readPicked(file) {
   savesOf().remember(file, data);
   return { path: file, name: path.basename(file), data: new Uint8Array(data) };
 }
+
+const accent = () => {
+  try { return systemPreferences.getAccentColor(); } catch { return ""; }
+};
+ipcMain.handle("accent", accent);
+systemPreferences.on("accent-color-changed", () => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("accent", accent())));
 
 ipcMain.handle("save:open", async () => {
   const r = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Save files", extensions: ["sav", "dat", "bin", "main", "dsv", "srm", "*"] }] });
@@ -70,7 +77,7 @@ const journal = () => path.join(home(), "trade.json");
 ipcMain.handle("trade:begin", (_e, entry) => {
   if (!entry || typeof entry !== "object") throw new Error("bad trade");
   // a trade that hasn't finished yet has to be sorted out before another one starts, or its journal would get lost
-  if (fs.existsSync(journal())) throw new Error("The last trade hasn't finished yet. Restart Bytte so it can sort that one out first.");
+  if (fs.existsSync(journal())) throw new Error("The last trade hasn't finished yet, restart Bytte");
   fs.mkdirSync(home(), { recursive: true });
   writeSafe(journal(), JSON.stringify(entry));
   return true;
@@ -182,7 +189,7 @@ function open() {
       defaultId: 0,
       cancelId: 0,
       message: "A trade is still being saved.",
-      detail: "Closing now could leave one save with both Pokémon and the other with neither. Give it a moment.",
+      detail: "Closing now could duplicate or lose a Pokémon.",
     });
     if (pick === 0) e.preventDefault();
   });

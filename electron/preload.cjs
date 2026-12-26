@@ -8,6 +8,12 @@ contextBridge.exposeInMainWorld("desktop", {
   pickFolder: () => ipcRenderer.invoke("emu:folder"),
   linkFind: (hosts) => ipcRenderer.invoke("link:find", hosts),
   setZoom: (zoom) => webFrame.setZoomFactor(zoom),
+  accent: () => ipcRenderer.invoke("accent"),
+  onAccent: (fn) => {
+    const heard = (_e, c) => fn(c);
+    ipcRenderer.on("accent", heard);
+    return () => ipcRenderer.removeListener("accent", heard);
+  },
   linkInstall: (hosts, typed) => ipcRenderer.invoke("link:install", hosts, typed),
   linkStopInstall: () => ipcRenderer.invoke("link:stopInstall"),
   onLinkInstalling: (fn) => {

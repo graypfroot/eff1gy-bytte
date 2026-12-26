@@ -53,7 +53,7 @@ export function outcome(text: string, m: Marks): "landed" | "missed" | "unclear"
   } catch {}
   return "unclear";
 }
-const UNCLEAR = "Your Arca bank changed on another PC at the same time, so Bytte can't tell if the trade went through. Nothing was deleted. Bytte keeps both versions of the save in its save-backups folder";
+const UNCLEAR = "Your Arca bank changed on another PC at the same time, so Bytte can't tell if the trade went through. Both versions of the save are in save-backups";
 
 // clearing the journal gets a few goes, a leftover one only means the next trade sorts it out first
 const finish = async (io: Writes) => {
@@ -140,7 +140,7 @@ export async function swapCloud(io: Writes, cloud: CloudIO, a: Half, bank: { num
       return { error: `${said(e)} Bytte couldn't put ${a.file.name} back either, ${STUCK}.`, stuck: true };
     }
     await finish(io);
-    if (e instanceof Conflict) return { error: "Your Arca bank changed somewhere else since Bytte opened it, so the trade was undone. Open it again and try once more." };
+    if (e instanceof Conflict) return { error: "Your Arca bank changed somewhere else, so the trade was undone" };
     return { error: `${said(e)} ${a.file.name} was put back, so nothing changed.` };
   }
   await finish(io);
